@@ -39,7 +39,7 @@
 - [ ] Положить `.pth` в `site-packages` и/или добавить CLI `supply-chain-guard enable|disable|status` вместо sh-скрипта.
 - [x] Тесты: pytest, каждый тестовый пакет и каждый известный обход как регрессия. Сделано 2026-12-10: `tests/` (10 passed, 10 xfailed; xfail(strict) на известных обходах, при закрытии дыры тест упадёт как XPASS и пометку надо снять). Проверено на macOS, Python 3.9; запуск: `pip install -e ".[dev]" && pytest`.
 - [x] CI переписан 2026-12-10: pytest на коде из checkout, матрица Linux/macOS × Python 3.9–3.13, отдельный smoke-тест установленного пакета с явными `if`-проверками (без `!`-трюков). Первый прогон: 12 из 15 задач зелёные; красные были из-за `ubuntu-latest`=26.04 без Python 3.9 и нехватки macOS-runner'ов (не из-за кода). Исправлено: `ubuntu-24.04`, `checkout@v7`, `setup-python@v7`.
-- [ ] CI: job в контейнере `ubuntu:24.04` с системным Python и `dist-packages` (реальная раскладка Debian/Ubuntu), чтобы паритет macOS/Ubuntu проверялся автоматически. Требование проекта: пакет работает на Ubuntu так же, как на macOS.
+- [x] CI: job `ubuntu-system-python` (раннер ubuntu-24.04, системный `/usr/bin/python3`, пакеты в `dist-packages`): pytest плюс сквозная проверка с установкой через pip. Требование проекта: пакет работает на Ubuntu так же, как на macOS. Результат первого прогона смотреть в Actions. Локальная проверка в Docker не удалась: apt-зеркало отвечало 503.
 - [ ] CI: добавить Windows (сейчас тесты рассчитаны на POSIX: `HOME`, пути) и убедиться, что матрица зелёная.
 
 ### Этап 1. Runtime-слой: capability-политики (P1)

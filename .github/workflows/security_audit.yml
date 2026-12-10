@@ -59,3 +59,44 @@ jobs:
           else
             echo "ok: sheep_pkg blocked"
           fi
+
+  ubuntu-system-python:
+    # Platform parity: the matrix above uses setup-python (site-packages under
+    # /opt/hostedtoolcache). Real Ubuntu users run the distro Python, where
+    # pip/apt packages live in dist-packages. This job checks that layout.
+    name: Ubuntu system Python (dist-packages)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system Python tooling
+        run: sudo apt-get update && sudo apt-get install -y python3-pytest python3-pip
+      - name: Run test suite on the system interpreter
+        run: /usr/bin/python3 -m pytest -v -p no:cacheprovider
+      - name: End-to-end with packages installed into dist-packages
+        working-directory: ${{ runner.temp }}
+        env:
+          AWS_SECRET_ACCESS_KEY: fake-aws-secret
+          GITHUB_TOKEN: fake-github-token
+        run: |
+          ws="${{ github.workspace }}"
+          sudo /usr/bin/python3 -m pip install --break-system-packages \
+            "$ws" "$ws/test_packages/malware_pkg" "$ws/test_packages/clean_pkg"
+
+          loc=$(/usr/bin/python3 -c "import importlib.util as u; print(u.find_spec('malware_pkg').origin)")
+          echo "malware_pkg installed at: $loc"
+          case "$loc" in
+            *dist-packages*) echo "ok: dist-packages layout" ;;
+            *) echo "FAIL: expected a dist-packages layout"; exit 1 ;;
+          esac
+
+          if /usr/bin/python3 -c "import supply_chain_guard, malware_pkg"; then
+            echo "FAIL: malware_pkg in dist-packages was NOT blocked"; exit 1
+          else
+            echo "ok: malware_pkg blocked"
+          fi
+
+          if /usr/bin/python3 -c "import supply_chain_guard, clean_pkg"; then
+            echo "ok: clean_pkg passed"
+          else
+            echo "FAIL: clean_pkg was blocked"; exit 1
+          fi
