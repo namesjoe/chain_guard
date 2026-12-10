@@ -1,137 +1,206 @@
-# PYPI: https://pypi.org/project/supply-chain-guard/
+# supply-chain-guard
+
 [![PyPI version](https://img.shields.io/pypi/v/supply-chain-guard.svg)](https://pypi.org/project/supply-chain-guard/)
-[![Python Versions](https://img.shields.io/pypi/pyversions/supply-chain-guard.svg)](https://pypi.org/)
+[![Python Versions](https://img.shields.io/pypi/pyversions/supply-chain-guard.svg)](https://pypi.org/project/supply-chain-guard/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Downloads](https://pepy.tech/badge/supply-chain-guard)](https://pepy.tech/project/supply-chain-guard)
-## 🛡 Features
 
-- **Import Interception:** Blocks unauthorized access to sensitive environment variables (e.g., `AWS_SECRET_ACCESS_KEY`, `DATABASE_URL`) during package initialization.
-- **File System Guard:** Prevents third-party packages from reading sensitive files like `~/.ssh/id_rsa` or `~/.aws/credentials`.
-- **OS-level Telemetry & Execution Prevention:** Uses Python's native Audit Hooks (PEP 578) to actively block remote code execution (`os.system`, `subprocess`) and reverse shell network connections (`socket.connect`) at the moment a suspicious package is imported.
+A small, dependency-free guard that watches third-party Python packages **while they are being imported** and interrupts the import when a package does something a library should not do on load: reads well-known secrets, executes commands or opens a network connection.
 
+> **Status: early-stage detection layer, not a sandbox.**
+> It catches simple, common malicious patterns (see [Threat model](#threat-model)) and is easy to bypass for a determined attacker running code in the same process (see [Limitations](#limitations)). Use it as one layer of defense in depth, not as a security boundary.
 
-## 🚀 Installation
+PyPI: <https://pypi.org/project/supply-chain-guard/>
 
-Install the package via pip:
+## Features
+
+- **Import-time secret monitoring.** While a third-party package is being imported, reads of sensitive environment variables (for example `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `DATABASE_URL`) through `os.environ.get` / `os.getenv` are recorded.
+- **Sensitive file monitoring.** Calls to the built-in `open()` on paths such as `~/.ssh`, `~/.aws` or `~/.kube` during import are recorded.
+- **Command execution and network blocking.** A PEP 578 audit hook raises `PermissionError` for `os.system`, `subprocess.Popen` and `socket.connect` while a third-party package is being imported.
+- **Dependency chains.** Imports triggered by the package (its own dependencies) happen inside the same watched window.
+- **Configurable.** Add your own variables and paths in `.guardrc`.
+- **No dependencies.**
+
+## Installation
+
 ```bash
 pip install supply-chain-guard
 ```
-## 🛡️ Usage
 
-## ⚙️ Enterprise Configuration (`.guardrc`)
+> **Installing the package does not enable the guard by itself.** Activate it with one of the options below.
 
-By default, protection works out of the box. To block custom proprietary secrets, place `.guardrc` in your project root:
+## Usage
+
+### Option 1: import it first (recommended)
+
+Import the guard before anything else in your entry point:
+
+```python
+import supply_chain_guard  # protection starts here
+import requests
+# ... other imports
+```
+
+Only packages imported **after** this line are watched.
+
+### Option 2: protect a whole environment
+
+Write a `.pth` file into the environment's `site-packages`, so every Python process of that (virtual) environment loads the guard on startup:
+
+```bash
+python -c "
+import os, site
+path = os.path.join(site.getsitepackages()[0], 'supply_chain_guard.pth')
+with open(path, 'w') as f:
+    f.write('import supply_chain_guard\n')
+print('Protection enabled:', path)
+"
+```
+
+Run it with the interpreter (or activated virtual environment) you want to protect. To disable, delete that `.pth` file.
+
+The repository also contains `supply_chain_guard/setup_protection.sh`, which installs the package from PyPI and writes the same `.pth` file. It is not included in the published wheel.
+
+### Option 3: protect a Jupyter server
+
+If you manage a Jupyter/IPython server for a team, you can load the guard in every kernel.
+
+1. Install the package into the environment used by the kernels:
+   ```bash
+   pip install supply-chain-guard
+   ```
+2. Find the IPython startup directory (usually `~/.ipython/profile_default/startup/`):
+   ```bash
+   ipython locate profile default
+   ```
+   The startup scripts live in the `startup/` folder inside that profile directory.
+3. Create `0_force_imports.py` in that startup directory:
+   ```python
+   try:
+       import supply_chain_guard
+   except ImportError as e:
+       print(f"Supply Chain Guard is not available: {e}")
+   ```
+4. Restart the server. Every kernel now loads the guard before user code runs.
+
+Users with write access to their own kernels can still remove it (see [Limitations](#limitations)).
+
+## Configuration
+
+The guard works with built-in defaults. To add your own rules, put a `.guardrc` JSON file in the **current working directory** of the process, or point to one with `GUARD_CONFIG_PATH`:
 
 ```json
 {
   "version": "1.0",
-  "blocked_env_vars": [
-    "INTERNAL_CORP_TOKEN",
-    "CUSTOM_DB_PASS"
-  ],
-  "blocked_paths": [
-    "/etc/internal_certs"
-  ]
+  "blocked_env_vars": ["INTERNAL_CORP_TOKEN", "CUSTOM_DB_PASS"],
+  "blocked_paths": ["/etc/internal_certs"]
 }
 ```
-Or set a custom path via environment variable:
-```Bash
+
+```bash
 export GUARD_CONFIG_PATH="/path/to/company_policy.json"
 ```
 
-### Option 1: Direct Import
-Import the guard at the very first line of your entry point script (main.py, app.py, etc.) to protect your application:
+Notes:
 
-```python
-import supply_chain_guard  # Protection starts here
-import requests
-# ... your other imports
+- Rules are **additive**: they extend the built-in lists, they cannot remove entries.
+- `blocked_paths` entries are matched as **substrings** of the path (after `~` expansion), so `/.github` also matches `/repo/.github/workflows`.
+- A missing or unreadable config file is ignored.
+- Set `CHAIN_GUARD_BYPASS=1` to disable the guard completely, for example for build tools like `twine`. This turns off all protection for that process.
+
+## What happens on detection
+
+If a watched package reads a listed variable or path, runs a process or opens a socket during import, the import fails:
+
+```text
+🔍 Checking: malware_pkg
+ImportError: ⛔ malware_pkg blocked!
+   read env AWS_SECRET_ACCESS_KEY
 ```
 
-### Option 2: Protect Environment
-1. Run in your environment 'setup_protection.sh' it will make your repository protected as long as you use this (virtual) environment
-```bash
-chmod +x ./setup_protection.sh
-```
-2. Execute setup_protection.sh
-```bash
-./setup_protection.sh
-``` 
+Packages that do none of this are reported as `✅ Safe`. Messages are currently written to stdout.
 
-### Option 3: Protecting Jupyter Notebook Servers
-
-If you manage a Jupyter server for students or a team, you can enforce security globally. This ensures that every notebook is protected, even if users try to install malicious packages themselves.
-
-#### Steps for Administrator:
-
-1. Install the package in the Python environment used by your Jupyter server:
-   ```bash
-   pip install supply-chain-guard
-   ```
-
-2. Get the startup directory for IPython Notebook
-   ```bash
-   python -c "from IPython import get_ipython; print(get_ipython().profile_dir.startup_dir)"
-   ```
-
-3. Create '0_force_imports.py' 
-   ```python
-    # ~/.ipython/profile_default/startup/force_imports.py
-    try:
-        import supply_chain_guard
-        print("✅ Supply Chain Guard installed")
-    except ImportError as e:
-        print(f"⚠️  Import Not implemented: {e}") 
-   ```
-4. Restart IPyhton Notebook Server and it will force 'supply_chain_guard' to all kernels of Jupyter
-
-
-### < Installation by hand >
-<details>
-<summary>Show</summary>
-
-> python3 -m venv venv
-
-> source venv/bin/activate
-
-> pip install -e .
-
-Test packages isntallation
-
-> pip install -e test_package/clean_pkg
-
-> pip install -e test_package/malware_pkg
-
-> pip install -e test_package/sheep_package #which has dependency from 'malicious' wolf_package
-</details>
-
-## Architecture & Detection Pipeline
-<details>
-<summary>View Schema Image</summary>
-
-![Architecture](docs/images/architecture.jpg)
-</details>
-
-<details>
-
-<summary>View Mermaid Source</summary>
+## How it works
 
 ```mermaid
 graph TD
-    A[Python Package Execution / Import] --> B[sys.addaudithook Runtime Interceptor]
-    B --> C{Behavioral Engine}
-    C -->|Telemetry: Network / Syscalls| D[OS-Level Telemetry Monitor]
-    C -->|Policy Check: Blacklisted Tokens| E[Enterprise Rule Engine (.guardrc)]
-    D --> F{Threat Detected?}
+    A["import of a third-party package"] --> B["meta_path finder wraps its loader"]
+    B --> C["Top-level import starts a watch window"]
+    C --> D["Patches: os.environ.get, builtins.open"]
+    C --> E["Audit hook: os.system, subprocess.Popen, socket.connect"]
+    D --> F{"Anything recorded?"}
     E --> F
-    F -->|Yes| G[Runtime Execution Terminated + Alert Raised]
-    F -->|No| H[Safe Package Execution]
+    F -->|Yes| G["ImportError: package blocked"]
+    F -->|No| H["Package stays loaded"]
 ```
 
-</details>
+1. `SafeImportHook` is inserted at the front of `sys.meta_path`. For every module that is not part of the standard library it wraps the loader in a `SafeLoader`.
+2. When the outermost third-party import starts, `SafeLoader` temporarily patches `os.environ.get` and `builtins.open` to record accesses to the configured variables and paths. Nested imports run inside the same window.
+3. A PEP 578 audit hook (`sys.addaudithook`) raises `PermissionError` for `os.system`, `subprocess.Popen` and `socket.connect` while the window is open.
+4. When the import finishes, the patches are removed. If anything was recorded, the import raises `ImportError`.
 
+Standard-library modules are recognized by their location (the interpreter's stdlib directory from `sysconfig`), so packages installed in `site-packages` or Debian/Ubuntu `dist-packages` are watched the same way.
 
-## Overview & Strategic Importance
-**Supply-Chain-Guard** is an automated, container-ready dynamic analysis framework designed to detect and intercept malicious code execution in Python third-party dependencies during runtime and installation.
+## Threat model
 
-Targeting critical software supply chain vulnerabilities (such as typosquatting, dependency confusion, and hidden payloads), this project aligns with **U.S. Executive Order 14028 (Improving the Nation's Cybersecurity)** and adheres to the **NIST SP 800-218 Secure Software Development Framework (SSDF)**.
+**In scope.** Typical malicious or typosquatted packages that, as a side effect of `import`, do one of the following in the straightforward way:
+
+- read well-known secret environment variables (`os.environ.get`, `os.getenv`);
+- open well-known credential files with the built-in `open()`;
+- run shell commands (`os.system`, `subprocess`);
+- open a TCP connection with `socket.connect`.
+
+**Out of scope.**
+
+- Targeted attackers who know about this tool.
+- Anything that runs before the guard is imported, including other `.pth` files and `sitecustomize`.
+- Native code (C extensions).
+- Behavior after the import has finished (functions called later, threads, `atexit` handlers).
+- The installation and build stage (`setup.py`, build backends, wheels). Nothing is analyzed before a package is installed.
+- Compromised releases whose source looks clean at import time.
+
+## Limitations
+
+Known gaps. Several are tracked as regression tests (`tests/test_known_bypasses.py`) that currently pass as `xfail`:
+
+- **Detection happens after the fact.** The secret is already read when the import fails.
+- **Incomplete coverage of reads.** `os.environ[...]`, `os.environ.items()` / `copy()`, `pathlib`, `io.open` and `os.open` are not intercepted.
+- **Incomplete coverage of actions.** UDP/`sendto`, DNS lookups, `exec*`, `spawn`, `fork` and `ctypes` are not intercepted.
+- **Import time only.** Nothing is watched once the import has finished.
+- **Not a security boundary.** A package running in the same process can modify or disable the guard.
+- **Name exemptions.** Top-level modules whose name starts with `_` or `pip`, and `setuptools*`, are not wrapped.
+- **Blocked dependencies stay loaded.** A dependency imported by a blocked package may remain in `sys.modules`, and the blocked package, not the dependency, is named in the message.
+- **False positives.** Your own modules are watched too: application code that reads `DATABASE_URL` at import time is blocked. There is no per-package allowlist yet.
+- **Process-global state.** The watch window is not thread-aware.
+- **Output.** Status lines go to stdout, which can interfere with tools that use stdout as a protocol channel.
+- **Platforms.** Tested on Ubuntu and macOS with Python 3.9-3.13. Windows is untested.
+
+## Roadmap
+
+Planned work, in rough priority order:
+
+1. Per-package capability policies (allow or deny env, files, network, processes per package) with `monitor` and `enforce` modes.
+2. Interception through audit events instead of monkey patching, covering `pathlib`, `os.open`, `sendto`, `exec*`.
+3. Attribute actions to the package that performed them and roll back blocked imports completely.
+4. A pre-install scanner for sdist/wheel artifacts that does not execute code: build-hook analysis, binary and high-entropy files, and a comparison of release artifacts with the source repository tag.
+5. Quieter logging and structured (JSON) events.
+
+## Development
+
+```bash
+python3 -m venv venv && source venv/bin/activate
+pip install -e ".[dev]"
+pytest
+```
+
+- `tests/` runs every check in an isolated subprocess. `test_current_behavior.py` must pass; `test_known_bypasses.py` documents open gaps as strict `xfail` tests, so closing a gap makes its test fail until the marker is removed.
+- `test_packages/` contains small installable packages used as fixtures: a clean package, packages that read secrets or run commands at import, and a dependency chain (`sheep_pkg` depends on `wolf_pkg`).
+- CI runs the suite on Ubuntu and macOS with Python 3.9-3.13, on the Ubuntu system Python (`dist-packages` layout), and smoke-tests the installed package.
+
+## Motivation
+
+Typosquatting, dependency confusion and hidden payloads in third-party packages are well-known supply-chain risks. This project is a small, practical layer related to the goals of secure-software guidance such as NIST SP 800-218 (SSDF) and U.S. Executive Order 14028; it is **not** a compliance product and makes no compliance claims.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
