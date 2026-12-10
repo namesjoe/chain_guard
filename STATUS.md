@@ -38,7 +38,8 @@
 - [ ] Удалить устаревший `setup.py`, привести метаданные `pyproject.toml` в порядок (лицензия, версии Python, классификаторы).
 - [ ] Положить `.pth` в `site-packages` и/или добавить CLI `supply-chain-guard enable|disable|status` вместо sh-скрипта.
 - [x] Тесты: pytest, каждый тестовый пакет и каждый известный обход как регрессия. Сделано 2026-12-10: `tests/` (10 passed, 10 xfailed; xfail(strict) на известных обходах, при закрытии дыры тест упадёт как XPASS и пометку надо снять). Проверено на macOS, Python 3.9; запуск: `pip install -e ".[dev]" && pytest`.
-- [ ] **Следующий шаг.** CI: запуск pytest, установка из checkout (`pip install .`), матрица Python 3.9–3.13 и Linux/macOS/Windows, без `!`-трюков.
+- [x] CI переписан 2026-12-10: pytest на коде из checkout, матрица Linux/macOS × Python 3.9–3.13, отдельный smoke-тест установленного пакета с явными `if`-проверками (без `!`-трюков). Локально проверен только macOS/py3.9; первый реальный прогон в GitHub Actions ещё не видели.
+- [ ] CI: добавить Windows (сейчас тесты рассчитаны на POSIX: `HOME`, пути) и убедиться, что матрица зелёная.
 
 ### Этап 1. Runtime-слой: capability-политики (P1)
 - [ ] Перейти с monkey-patching на аудит-события (`open`, `os.exec*`, `os.posix_spawn`, `os.fork`, `socket.connect`/`sendto`/`getaddrinfo`, `ctypes.dlopen`, `import`).
