@@ -2,6 +2,7 @@ import sys
 import os
 import json
 import importlib.util
+import sysconfig
 from pathlib import Path
 
 _guard_installed = False
@@ -41,6 +42,35 @@ def _load_enterprise_config():
         pass
 
 _load_enterprise_config()
+
+def _stdlib_roots():
+    """Real directories that hold the interpreter's own standard library."""
+    roots = set()
+    for key in ("stdlib", "platstdlib"):
+        path = sysconfig.get_paths().get(key)
+        if path:
+            roots.add(os.path.realpath(path))
+    return tuple(roots)
+
+_STDLIB_ROOTS = _stdlib_roots()
+_THIRD_PARTY_DIRS = {"site-packages", "dist-packages"}
+
+def _is_stdlib_origin(origin):
+    """True only for files that live inside the interpreter's stdlib directory
+    (and not inside a site-packages/dist-packages dir nested in it).
+
+    Decided by the real stdlib location from sysconfig instead of a path
+    substring: Debian/Ubuntu keep pip/apt packages in .../lib/python3/dist-packages,
+    which the old substring check mistook for stdlib and silently skipped."""
+    if origin in ("built-in", "frozen"):
+        return True
+    real = os.path.realpath(origin)
+    for root in _STDLIB_ROOTS:
+        if real.startswith(root + os.sep):
+            parts = real[len(root) + 1:].split(os.sep)
+            return not (_THIRD_PARTY_DIRS & set(parts))
+    return False
+
 
 class SafeLoader:
 	"""Обертка над стандартным загрузчиком модулей (PEP 451)"""
@@ -163,8 +193,7 @@ class SafeImportHook:
 			return None
 
 		origin = spec.origin
-		is_stdlib = (
-					            '/lib/python' in origin or '/Framework/Python' in origin or 'lib\\python' in origin.lower()) and 'site-packages' not in origin
+		is_stdlib = _is_stdlib_origin(origin)
 
 		# Для всех сторонних пакетов возвращаем нашу безопасную обертку (Custom Loader)
 		if not is_stdlib:

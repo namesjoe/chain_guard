@@ -49,16 +49,17 @@ def run_guarded(tmp_path, home):
     fixtures  -- names of dirs in test_packages/ to put on PYTHONPATH
     packages  -- {module_name: source} created in a temp dir on PYTHONPATH
     env       -- extra env vars (value None removes the variable)
+    extra_paths -- additional dirs put on PYTHONPATH (e.g. a fake dist-packages)
     cwd is a temp dir, so the repo's own .guardrc is never picked up.
     """
-    def _run(code, fixtures=(), packages=None, env=None):
+    def _run(code, fixtures=(), packages=None, env=None, extra_paths=()):
         pkg_dir = tmp_path / "pkgs"
         pkg_dir.mkdir(exist_ok=True)
         for name, source in (packages or {}).items():
             (pkg_dir / name).mkdir(exist_ok=True)
             (pkg_dir / name / "__init__.py").write_text(textwrap.dedent(source))
 
-        paths = [str(REPO), str(pkg_dir)] + [str(FIXTURES / f) for f in fixtures]
+        paths = [str(REPO), str(pkg_dir)] + [str(FIXTURES / f) for f in fixtures] + [str(x) for x in extra_paths]
         full_env = {k: v for k, v in os.environ.items()
                     if k not in ("CHAIN_GUARD_BYPASS", "GUARD_CONFIG_PATH", "PYTHONPATH")}
         full_env.update(FAKE_ENV)
