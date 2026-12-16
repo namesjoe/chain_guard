@@ -275,3 +275,65 @@ def test_package_cannot_read_env_through_its_own_thread(run_guarded):
     r = run_guarded("import m", packages={"m": src})
     assert r.blocked, r.output
     assert "fake-aws-secret" not in r.output, r.output
+
+
+_WORKER_DURING_IMPORT = """
+    import builtins, socket, subprocess, sys, threading
+    srv = socket.socket(); srv.bind(('127.0.0.1', 0)); srv.listen(5)
+    port = srv.getsockname()[1]
+    builtins.IN_IMPORT = threading.Event()
+    builtins.WORKER_DONE = threading.Event()
+    builtins.RESULT = {}
+
+    def worker():
+        builtins.IN_IMPORT.wait(10)
+        try:
+            socket.create_connection(('127.0.0.1', port), timeout=3).close()
+            builtins.RESULT['net'] = 'ok'
+        except Exception as e:
+            builtins.RESULT['net'] = type(e).__name__
+        try:
+            subprocess.run([sys.executable, '-c', 'pass'], check=True)
+            builtins.RESULT['proc'] = 'ok'
+        except Exception as e:
+            builtins.RESULT['proc'] = type(e).__name__
+        builtins.WORKER_DONE.set()
+
+    t = threading.Thread(target=worker); t.start()
+    import slow
+    t.join()
+    print('WORKER=' + repr(builtins.RESULT))
+"""
+
+
+def test_other_threads_can_use_network_and_processes_during_an_import(run_guarded):
+    """The application's own threads must not lose network/process access (and
+    must not get the importing package blamed) while a package is imported."""
+    src = """
+        import builtins
+        builtins.IN_IMPORT.set()
+        builtins.WORKER_DONE.wait(15)
+    """
+    r = run_guarded(_WORKER_DURING_IMPORT, packages={"slow": src})
+    assert r.passed, r.output
+    assert "WORKER={'net': 'ok', 'proc': 'ok'}" in r.output, r.output
+
+
+@pytest.mark.parametrize("action", [
+    "socket.create_connection(('127.0.0.1', 9), timeout=1)",
+    "subprocess.run(['true'])",
+    "os.system('true')",
+])
+def test_package_cannot_act_through_its_own_thread(run_guarded, action):
+    """Network and process calls from a thread the package started are blocked too."""
+    src = f"""
+        import os, socket, subprocess, threading
+        def go():
+            try:
+                {action}
+            except Exception:
+                pass
+        t = threading.Thread(target=go); t.start(); t.join()
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output

@@ -243,6 +243,10 @@ class SafeImportHook:
 	def audit_hook(self, event, args):
 		if not self.top_level_module:
 			return
+		# The application's own threads (alive before the import began) are not
+		# restricted; the importing thread and threads it spawned are.
+		if threading.get_ident() in self.exempt_threads:
+			return
 
 		if event in ("os.system", "subprocess.Popen"):
 			command = args[0]
