@@ -89,6 +89,13 @@ def _load_enterprise_config():
     for key, value in data.items():
         if key == "version":
             continue
+        if key == "allowed_packages" and not env_path:
+            # ./.guardrc is writable by any code that runs in this directory, a
+            # package included: it must not be able to allow itself on the next run.
+            _warn(f'{config_path.name}: "allowed_packages" is ignored in a .guardrc found in the '
+                  "working directory (a package could have written it). Allow packages with "
+                  "CHAIN_GUARD_ALLOW or in a file that GUARD_CONFIG_PATH points to.")
+            continue
         target = targets.get(key)
         if target is None:
             _warn(f"{config_path.name}: unknown key {key!r} ignored (likely a typo; "
@@ -119,12 +126,15 @@ def _is_allowed(name):
 
 def _allow_hint(names):
 	"""How to allow the given packages. The settings are read when the guard
-	starts, so restarting alone does not lift a block."""
+	starts, so restarting alone does not lift a block. A .guardrc in the working
+	directory is deliberately not offered: a package could write it."""
 	names = sorted(set(names))
 	listed = ", ".join(names)
 	return (f"To allow {listed} (only if you trust it), either:\n"
 			f"     - set CHAIN_GUARD_ALLOW={','.join(names)} before starting Python, or\n"
-			f'     - add "allowed_packages": {json.dumps(names)} to .guardrc.\n'
+			f'     - add "allowed_packages": {json.dumps(names)} to the JSON file that\n'
+			"       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n"
+			"       trusted for this).\n"
 			"   An allowed package is not monitored; its own dependencies still are.\n"
 			"   Restarting without changing this blocks it again.")
 
