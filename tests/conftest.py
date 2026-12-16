@@ -21,6 +21,8 @@ FAKE_ENV = {
 class Result:
     def __init__(self, proc):
         self.returncode = proc.returncode
+        self.stdout = proc.stdout
+        self.stderr = proc.stderr
         self.output = proc.stdout + proc.stderr
 
     @property

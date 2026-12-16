@@ -1,19 +1,25 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "supply-chain-guard"
-version = "0.5.1"
-authors =[
+version = "0.5.2"
+authors = [
   {name="Sedov Dmitrii", email="sedovda@yahoo.com"},
 ]
 description = "A lightweight OS-level supply chain attack guard for Python"
 readme = "README.md"
-requires-python = ">=3.8"
-classifiers =[
-    "Programming Language :: Python :: 3.8",
-    "License :: OSI Approved :: MIT License",
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Operating System :: OS Independent",
     "Topic :: Security",
 ]

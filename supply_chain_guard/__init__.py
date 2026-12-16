@@ -2,7 +2,10 @@ import sys
 import os
 import json
 import importlib.util
+import ipaddress
 import sysconfig
+import threading
+from collections.abc import MutableMapping
 from pathlib import Path
 
 _guard_installed = False
@@ -16,32 +19,130 @@ DANGEROUS_ENV_VARS = {
 	'ENCRYPTION_KEY', 'JWT_SECRET',
 }
 
+# Import names of packages the user trusts: never wrapped, never restricted (their
+# own dependencies still are). From "allowed_packages" in .guardrc and the
+# CHAIN_GUARD_ALLOW environment variable (comma-separated).
+ALLOWED_PACKAGES = set()
+
 DANGEROUS_PATHS = {
 	'/.ssh', '/.aws', '/.config/gcloud',
 	'/.github', '/.kube',
 	'/root/.ssh', '/root/.aws',
+	'/proc/self/environ',  # the environment as a file (Linux)
 }
 
+# Real paths of the config file named by GUARD_CONFIG_PATH. A package must not be
+# able to change it (nor any file called .guardrc) while it is being imported.
+_CONFIG_FILES = set()
+_CONFIG_BASENAME = ".guardrc"
+
+def _write(text):
+    """Status output goes to stderr: stdout may be a data channel (JSON, a protocol).
+    Written to the original stream so redirects inside a package cannot hide it."""
+    stream = sys.__stderr__
+    if stream is None:  # e.g. pythonw / some embedded interpreters
+        return
+    try:
+        stream.write(text)
+        stream.flush()
+    except Exception:
+        pass
+
+def _log(message):
+    _write(message + "\n")
+
+def _warn(message):
+    _log(f"⚠️  [Supply-Chain-Guard] WARNING: {message}")
+
 def _load_enterprise_config():
-    """Loads custom rules from .guardrc or guard_config.json if present."""
+    """Loads custom rules from .guardrc (or the file GUARD_CONFIG_PATH points to).
+
+    A problem in the config is reported loudly, never silently ignored: the user
+    would believe rules apply that do not. The guard still installs, with the
+    built-in rules plus every part of the config that was valid."""
     env_path = os.environ.get("GUARD_CONFIG_PATH")
-    config_path = Path(env_path) if env_path else Path.cwd() / ".guardrc"
+    if env_path:
+        config_path = Path(env_path)
+        _CONFIG_FILES.add(os.path.realpath(env_path))
+    else:
+        try:
+            config_path = Path.cwd() / ".guardrc"
+        except OSError:  # the working directory was deleted
+            return
 
     if not config_path.is_file():
+        if env_path:
+            _warn(f"config file {config_path} (GUARD_CONFIG_PATH) not found; "
+                  "custom rules NOT applied, built-in rules only")
         return
 
     try:
         with open(config_path, "r", encoding="utf-8") as f:
             data = json.load(f)
-            if "blocked_env_vars" in data and isinstance(data["blocked_env_vars"], list):
-                DANGEROUS_ENV_VARS.update(data["blocked_env_vars"])
-            if "blocked_paths" in data and isinstance(data["blocked_paths"], list):
-                DANGEROUS_PATHS.update(data["blocked_paths"])
-        print(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
-    except Exception:
-        pass
+    except (OSError, ValueError) as e:  # unreadable, not UTF-8, or invalid JSON
+        _warn(f"cannot read {config_path}: {e}; custom rules NOT applied, built-in rules only")
+        return
+    if not isinstance(data, dict):
+        _warn(f"{config_path}: the top level must be a JSON object, got "
+              f"{type(data).__name__}; custom rules NOT applied, built-in rules only")
+        return
+
+    targets = {
+        "blocked_env_vars": DANGEROUS_ENV_VARS,
+        "blocked_paths": DANGEROUS_PATHS,
+        "allowed_packages": ALLOWED_PACKAGES,
+    }
+    for key, value in data.items():
+        if key == "version":
+            continue
+        if key == "allowed_packages" and not env_path:
+            # ./.guardrc is writable by any code that runs in this directory, a
+            # package included: it must not be able to allow itself on the next run.
+            _warn(f'{config_path.name}: "allowed_packages" is ignored in a .guardrc found in the '
+                  "working directory (a package could have written it). Allow packages with "
+                  "CHAIN_GUARD_ALLOW or in a file that GUARD_CONFIG_PATH points to.")
+            continue
+        target = targets.get(key)
+        if target is None:
+            _warn(f"{config_path.name}: unknown key {key!r} ignored (likely a typo; "
+                  f"known keys: version, {', '.join(targets)})")
+            continue
+        if not isinstance(value, list):
+            _warn(f'{config_path.name}: "{key}" must be a list of strings, got '
+                  f"{type(value).__name__}; this entry was ignored")
+            continue
+        items = [v.strip() for v in value if isinstance(v, str) and v.strip()]
+        if len(items) != len(value):
+            _warn(f'{config_path.name}: {len(value) - len(items)} entr'
+                  f'{"y" if len(value) - len(items) == 1 else "ies"} in "{key}" '
+                  "ignored (only non-empty strings are allowed)")
+        target.update(items)
+    _log(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
 
 _load_enterprise_config()
+ALLOWED_PACKAGES.update(n.strip() for n in os.environ.get("CHAIN_GUARD_ALLOW", "").split(",") if n.strip())
+
+
+def _is_allowed(name):
+	"""True if `name` is an allowed package or lives below one (pkg allows pkg.sub)."""
+	if not isinstance(name, str):
+		return False
+	return any(name == a or name.startswith(a + ".") for a in ALLOWED_PACKAGES)
+
+
+def _allow_hint(names):
+	"""How to allow the given packages. The settings are read when the guard
+	starts, so restarting alone does not lift a block. A .guardrc in the working
+	directory is deliberately not offered: a package could write it."""
+	names = sorted(set(names))
+	listed = ", ".join(names)
+	return (f"To allow {listed} (only if you trust it), either:\n"
+			f"     - set CHAIN_GUARD_ALLOW={','.join(names)} before starting Python, or\n"
+			f'     - add "allowed_packages": {json.dumps(names)} to the JSON file that\n'
+			"       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n"
+			"       trusted for this).\n"
+			"   An allowed package is not monitored; its own dependencies still are.\n"
+			"   Restarting without changing this blocks it again.")
 
 def _stdlib_roots():
     """Real directories that hold the interpreter's own standard library."""
@@ -72,6 +173,162 @@ def _is_stdlib_origin(origin):
     return False
 
 
+# Top-level modules the guard never wraps: itself and the installer toolchain
+# (pip and its vendored packages, setuptools and its _distutils_hack shim) that
+# must keep working while the guard is active. Matched by exact name, which a
+# package could still imitate by shipping a top-level module of the same name
+# (an origin-based check would be stricter; see STATUS.md).
+_EXEMPT_TOP_LEVEL = {"supply_chain_guard", "pip", "setuptools", "_distutils_hack"}
+
+# Audit events that start another program or process.
+_PROCESS_EVENTS = {"os.system", "subprocess.Popen", "os.exec", "os.posix_spawn",
+				   "os.spawn", "os.fork", "os.forkpty"}
+# Audit events that send data to a chosen address without connect().
+_SEND_EVENTS = {"socket.sendto", "socket.sendmsg"}
+# Audit events that remove or replace a file (the guard config must survive them).
+_CONFIG_TOUCH_EVENTS = {"os.remove", "os.rename", "os.truncate", "os.symlink", "os.link"}
+# Forward DNS lookups: the looked-up name itself can carry stolen data out.
+# (Reverse lookups put only an IP on the wire, so they are not blocked.)
+_DNS_EVENTS = {"socket.getaddrinfo", "socket.gethostbyname"}
+
+
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
+
+
+def _opens_for_write(mode, flags):
+	"""True if an `open` event is a write (a mode string like 'w', 'a', 'x', 'r+',
+	or os.open flags)."""
+	if isinstance(mode, str) and any(c in mode for c in "wax+"):
+		return True
+	return isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
+
+
+def _is_guard_config(path):
+	"""True for any file called .guardrc and for the file GUARD_CONFIG_PATH names."""
+	try:
+		raw = os.path.expanduser(os.fsdecode(path))
+	except (TypeError, ValueError):  # a file descriptor, None, ...
+		return False
+	real = os.path.realpath(raw)
+	return (os.path.basename(raw) == _CONFIG_BASENAME or os.path.basename(real) == _CONFIG_BASENAME
+			or real in _CONFIG_FILES)
+
+
+def _process_target(event, args):
+	if event in ("os.fork", "os.forkpty"):
+		return event
+	value = args[1] if event == "os.spawn" and len(args) > 1 else (args[0] if args else event)
+	return os.fsdecode(value) if isinstance(value, bytes) else value
+
+
+def _is_dns_name(host):
+	"""True for a real host name; False for None, "" and IP literals, which do not
+	put any attacker-chosen name on the wire."""
+	if isinstance(host, bytes):
+		host = os.fsdecode(host)
+	if not isinstance(host, str) or not host:
+		return False
+	try:
+		ipaddress.ip_address(host)
+	except ValueError:
+		return True
+	return False
+
+
+def _purge_modules(names):
+	"""Remove the named modules and everything below them from sys.modules, and
+	detach each from its parent package so it cannot be reached as an attribute."""
+	for name in names:
+		for mod_name in [m for m in sys.modules if m == name or m.startswith(name + ".")]:
+			module = sys.modules.pop(mod_name, None)
+			parent_name, _, child = mod_name.rpartition(".")
+			parent = sys.modules.get(parent_name) if parent_name else None
+			if parent is not None and getattr(parent, child, None) is module:
+				try:
+					delattr(parent, child)
+				except AttributeError:
+					pass
+
+
+def _other_live_threads():
+	"""Idents of the threads alive right now, except the calling one."""
+	return frozenset(t.ident for t in threading.enumerate()) - {threading.get_ident()}
+
+
+class _GuardedEnviron(MutableMapping):
+	"""Stand-in for os.environ / os.environb while a third-party package is being
+	imported. Variables from DANGEROUS_ENV_VARS look absent (the value is never
+	handed out) and every attempt to reach one is recorded as a detection.
+
+	Patching os.environ.get() is not enough: os.environ[...], items(), copy(),
+	iteration and `in` bypass it. Behaving as a Mapping covers all of them.
+	Outside the import window (a package may keep a reference) it is a plain
+	pass-through, so the application's own reads keep working."""
+
+	def __init__(self, real, hook):
+		self._real = real
+		self._hook = hook
+
+	def _name(self, key):
+		return os.fsdecode(key) if isinstance(key, bytes) else key
+
+	def _is_hidden(self, key):
+		# Threads that already existed when the import started (the application's
+		# own workers) keep seeing the real environment and are not blamed on the
+		# package. Threads created during the import count as part of it.
+		if (self._hook.top_level_module is None
+				or threading.get_ident() in self._hook.exempt_threads):
+			return False
+		try:
+			dangerous = self._name(key) in DANGEROUS_ENV_VARS
+		except TypeError:  # unhashable / non-str key: let the real environ complain
+			return False
+		return dangerous and not self._hook.caller_allowed()
+
+	def _record(self, what):
+		self._hook.note(what)
+
+	def __getitem__(self, key):
+		if self._is_hidden(key):
+			self._record(f"read env {self._name(key)}")
+			raise KeyError(key)
+		return self._real[key]
+
+	def __contains__(self, key):
+		if self._is_hidden(key):
+			self._record(f"read env {self._name(key)}")
+			return False
+		return key in self._real
+
+	def __iter__(self):
+		hidden = [k for k in self._real if self._is_hidden(k)]
+		if hidden:
+			names = ", ".join(sorted(self._name(k) for k in hidden))
+			self._record(f"dump of env incl. {names}")
+		return iter([k for k in self._real if not self._is_hidden(k)])
+
+	def __len__(self):
+		return sum(1 for k in self._real if not self._is_hidden(k))
+
+	def __setitem__(self, key, value):
+		if self._is_hidden(key):  # never overwrite a protected variable
+			self._record(f"write env {self._name(key)}")
+			return
+		self._real[key] = value
+
+	def __delitem__(self, key):
+		if self._is_hidden(key):
+			self._record(f"delete env {self._name(key)}")
+			raise KeyError(key)
+		del self._real[key]
+
+	def copy(self):
+		return dict(self)
+
+	def __repr__(self):
+		return repr(dict(self))
+
+
 class SafeLoader:
 	"""Обертка над стандартным загрузчиком модулей (PEP 451)"""
 
@@ -95,39 +352,27 @@ class SafeLoader:
 
 		if is_top_level:
 			self.hook.top_level_module = self.fullname
+			self.hook.exempt_threads = _other_live_threads()
 			self.hook.detected_in_chain = []
-			sys.__stdout__.write(f"🔍 Checking: {self.fullname}")
-			sys.__stdout__.flush()
+			self.hook.culprits = []
+			self.hook.loaded_in_window = set()
+			_write(f"🔍 Checking: {self.fullname}")
 
 			# Сохраняем оригиналы для манки-патчинга
-			original_environ_get = os.environ.get
-			original_environ_getitem = os.environ.__getitem__
-			original_open = open
+			original_environ = os.environ
+			original_environb = getattr(os, "environb", None)
+			# posix.environ / nt.environ is the raw dict os.environ was built from
+			native_mod = sys.modules.get("posix") or sys.modules.get("nt")
+			original_native = getattr(native_mod, "environ", None)
 
-			def safe_environ_get(key, *args, **kwargs):
-				if key in DANGEROUS_ENV_VARS and self.hook.top_level_module:
-					self.hook.detected_in_chain.append(f"read env {key}")
-				return original_environ_get(key, *args, **kwargs)
+			# Применяем патчи (файлы ловит аудит-событие `open`, см. audit_hook)
+			os.environ = _GuardedEnviron(original_environ, self.hook)
+			if original_environb is not None:
+				os.environb = _GuardedEnviron(original_environb, self.hook)
+			if original_native is not None:
+				native_mod.environ = _GuardedEnviron(original_native, self.hook)
 
-			def safe_environ_getitem(key):
-				if key in DANGEROUS_ENV_VARS and self.hook.top_level_module:
-					self.hook.detected_in_chain.append(f"read env {key}")
-				return original_environ_getitem(key)
-
-			def safe_open(path, *args, **kwargs):
-				path_str = str(path) if not isinstance(path, str) else path
-				path_str = os.path.expanduser(path_str)
-				for danger in DANGEROUS_PATHS:
-					if danger in path_str:
-						self.hook.detected_in_chain.append(f"read file {path_str}")
-						break
-				return original_open(path, *args, **kwargs)
-
-			# Применяем патчи
-			os.environ.get = safe_environ_get
-			os.environ.__getitem__ = safe_environ_getitem
-			import builtins
-			builtins.open = safe_open
+		self.hook.loaded_in_window.add(self.fullname)
 
 		try:
 			# Делегируем реальную загрузку модулю Python
@@ -136,48 +381,170 @@ class SafeLoader:
 			self.hook.exec_depth -= 1
 			if is_top_level:
 				# Откатываем патчи
-				os.environ.get = original_environ_get
-				os.environ.__getitem__ = original_environ_getitem
-				import builtins
-				builtins.open = original_open
+				os.environ = original_environ
+				if original_environb is not None:
+					os.environb = original_environb
+				if original_native is not None:
+					native_mod.environ = original_native
 				self.hook.top_level_module = None
+				self.hook.exempt_threads = frozenset()
 
 				# Если поймали малварь — выбрасываем исключение
 				if self.hook.detected_in_chain:
 					msg = " + ".join(self.hook.detected_in_chain)
-					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}")
+					hint = _allow_hint(c.partition(".")[0] for c in (self.hook.culprits or [self.fullname]))
+					self.hook.quarantine(self.fullname, msg)
+					_write("   ⛔ blocked\n")
+					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}\n   {hint}")
 				else:
-					sys.__stdout__.write(f"   ✅ Safe\n")
-					sys.__stdout__.flush()
+					_write("   ✅ Safe\n")
 
 
 class SafeImportHook:
 	def __init__(self):
 		self.exec_depth = 0
 		self.top_level_module = None
+		self.exempt_threads = frozenset()
 		self.detected_in_chain = []
+		self.culprits = []     # modules whose code triggered a finding in the current window
+		self.loaded_in_window = set()  # modules that started executing in the current window
+		self.quarantined = {}  # name -> reason; refused for the rest of the process
+
+	def _culprit_module(self):
+		"""The module of this import window whose code is running right now: the
+		innermost stack frame that belongs to a module first executed inside the
+		window. A library that was loaded (and checked) earlier is only a tool the
+		chain called, so it is never blamed. Falls back to the module being imported."""
+		frame = sys._getframe(1)
+		while frame is not None:
+			name = frame.f_globals.get("__name__")
+			if name in self.loaded_in_window:
+				return name
+			frame = frame.f_back
+		return self.top_level_module
+
+	def caller_allowed(self):
+		"""True when the code doing this is an allowed package: the innermost frame
+		that belongs to either an allowed module or a module of the current window
+		decides (so an allowed settings module is fine, but the package that imports
+		it is not excused)."""
+		frame = sys._getframe(1)
+		while frame is not None:
+			name = frame.f_globals.get("__name__")
+			if name in self.loaded_in_window:
+				return False
+			if _is_allowed(name):
+				return True
+			frame = frame.f_back
+		return False
+
+	def note(self, finding):
+		"""Record a finding once, naming the module that caused it when that is not
+		the module being imported (a dependency, or a thread's target)."""
+		culprit = self._culprit_module()
+		if culprit not in self.culprits:
+			self.culprits.append(culprit)
+		if culprit != self.top_level_module:
+			finding += f" (in {culprit})"
+		if finding not in self.detected_in_chain:
+			self.detected_in_chain.append(finding)
+
+	def quarantine(self, blocked_import, summary):
+		"""Roll back a blocked import: drop the culprits and the blocked module from
+		sys.modules and refuse to import them again in this process. Harmless
+		dependencies pulled in on the way stay loaded (re-importing, e.g., a C
+		extension is unsafe)."""
+		names = set(self.culprits) | {blocked_import}
+		hint = _allow_hint(c.partition(".")[0] for c in (self.culprits or [blocked_import]))
+		for name in names:
+			self.quarantined[name] = (f"the import of {blocked_import} was blocked ({summary})", hint)
+		_purge_modules(names)
+
+	def _block(self, finding, message):
+		"""Record the finding once and refuse the operation (unless an allowed
+		package is doing it)."""
+		if self.caller_allowed():
+			return
+		self.note(finding)
+		raise PermissionError(message)
 
 	def audit_hook(self, event, args):
 		if not self.top_level_module:
 			return
+		# The application's own threads (alive before the import began) are not
+		# restricted; the importing thread and threads it spawned are.
+		if threading.get_ident() in self.exempt_threads:
+			return
 
-		if event in ("os.system", "subprocess.Popen"):
-			command = args[0]
-			self.detected_in_chain.append(f"process execution ({command})")
-			raise PermissionError(f"ChainGuard: OS command execution blocked: {command}")
+		if event in _PROCESS_EVENTS:
+			command = _process_target(event, args)
+			self._block(f"process execution ({command})",
+						f"ChainGuard: OS command execution blocked: {command}")
 
 		elif event == "socket.connect":
 			address = args[1] if len(args) > 1 else args[0]
-			self.detected_in_chain.append(f"network connection to {address}")
-			raise PermissionError(f"ChainGuard: Network connection blocked to {address}")
+			self._block(f"network connection to {address}",
+						f"ChainGuard: Network connection blocked to {address}")
+
+		elif event in _SEND_EVENTS:
+			address = args[1] if len(args) > 1 else None
+			self._block(f"network send to {address}",
+						f"ChainGuard: Network send blocked to {address}")
+
+		elif event in _DNS_EVENTS:
+			host = args[0] if args else None
+			if _is_dns_name(host):
+				name = os.fsdecode(host) if isinstance(host, bytes) else host
+				self._block(f"DNS lookup of {name}", f"ChainGuard: DNS lookup blocked: {name}")
+
+		elif event in _CONFIG_TOUCH_EVENTS:
+			# remove/truncate act on args[0]; rename on both ends; symlink/link create args[1]
+			candidates = args[1:2] if event in ("os.symlink", "os.link") else (
+				args[:2] if event == "os.rename" else args[:1])
+			for path in candidates:
+				if _is_guard_config(path):
+					self._block(f"modify guard config {os.fsdecode(path)}",
+								f"ChainGuard: modifying {os.fsdecode(path)} blocked")
+					break
+
+		elif event == "open":
+			# Fired by open(), io.open, os.open and pathlib *before* the file is
+			# opened, so a sensitive file is refused instead of read-then-reported.
+			path = args[0]
+			if isinstance(path, int):  # an already open file descriptor
+				return
+			try:
+				path_str = os.path.expanduser(os.fsdecode(path))
+			except TypeError:
+				return
+			# The guard's own config must not be edited while code is being imported.
+			if (_opens_for_write(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
+					and _is_guard_config(path_str)):
+				self._block(f"modify guard config {path_str}", f"ChainGuard: modifying {path_str} blocked")
+				return
+			# The event carries the path as the caller wrote it, so also check where
+			# it really points: a relative path after os.chdir(), a symlink, "..".
+			real = os.path.realpath(path_str)
+			for danger in DANGEROUS_PATHS:
+				if danger in path_str or danger in real:
+					finding = f"read file {path_str}"
+					if real != path_str:
+						finding += f" (-> {real})"
+					self._block(finding, f"ChainGuard: reading {path_str} blocked")
+					return
 
 	def find_spec(self, fullname, path=None, target=None):
-		if fullname.startswith('_') or fullname in sys.builtin_module_names:
+		if fullname in sys.builtin_module_names:
 			return None
-		if fullname == 'supply_chain_guard' or fullname.startswith('supply_chain_guard.'):
+		# Exact top-level names only (with their submodules): a prefix test let any
+		# package called `_x`, `pipx...` or `setuptools_x` skip the guard entirely.
+		if fullname.partition('.')[0] in _EXEMPT_TOP_LEVEL:
 			return None
-		if fullname.startswith('pip') or fullname.startswith('setuptools'):
+		if _is_allowed(fullname):
 			return None
+		for name, (reason, hint) in self.quarantined.items():
+			if fullname == name or fullname.startswith(name + "."):
+				raise ImportError(f"⛔ {fullname} blocked earlier: {reason}\n   {hint}")
 
 		spec = None
 		# Проходим по всем остальным хукам и ищем спецификацию
@@ -216,7 +583,7 @@ def install():
 	if not any(isinstance(h, SafeImportHook) for h in sys.meta_path):
 		sys.meta_path.insert(0, hook)
 		sys.addaudithook(hook.audit_hook)
-		print("✅ Supply Chain Guard installed")
+		_log("✅ Supply Chain Guard installed")
 		_guard_installed = True
 
 

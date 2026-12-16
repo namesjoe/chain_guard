@@ -1,0 +1,6 @@
+# Ship what is needed to run the test suite from the sdist (conftest.py, the
+# end-to-end script and the fixture packages). Only *.py is included, so no
+# bytecode or OS junk ends up in the archive.
+include LICENSE README.md supply_chain_guard.pth
+recursive-include tests *.py
+recursive-include test_packages *.py
