@@ -19,6 +19,11 @@ DANGEROUS_ENV_VARS = {
 	'ENCRYPTION_KEY', 'JWT_SECRET',
 }
 
+# Import names of packages the user trusts: never wrapped, never restricted (their
+# own dependencies still are). From "allowed_packages" in .guardrc and the
+# CHAIN_GUARD_ALLOW environment variable (comma-separated).
+ALLOWED_PACKAGES = set()
+
 DANGEROUS_PATHS = {
 	'/.ssh', '/.aws', '/.config/gcloud',
 	'/.github', '/.kube',
@@ -41,11 +46,33 @@ def _load_enterprise_config():
                 DANGEROUS_ENV_VARS.update(data["blocked_env_vars"])
             if "blocked_paths" in data and isinstance(data["blocked_paths"], list):
                 DANGEROUS_PATHS.update(data["blocked_paths"])
+            if "allowed_packages" in data and isinstance(data["allowed_packages"], list):
+                ALLOWED_PACKAGES.update(str(n).strip() for n in data["allowed_packages"] if str(n).strip())
         print(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
     except Exception:
         pass
 
 _load_enterprise_config()
+ALLOWED_PACKAGES.update(n.strip() for n in os.environ.get("CHAIN_GUARD_ALLOW", "").split(",") if n.strip())
+
+
+def _is_allowed(name):
+	"""True if `name` is an allowed package or lives below one (pkg allows pkg.sub)."""
+	if not isinstance(name, str):
+		return False
+	return any(name == a or name.startswith(a + ".") for a in ALLOWED_PACKAGES)
+
+
+def _allow_hint(names):
+	"""How to allow the given packages. The settings are read when the guard
+	starts, so restarting alone does not lift a block."""
+	names = sorted(set(names))
+	listed = ", ".join(names)
+	return (f"To allow {listed} (only if you trust it), either:\n"
+			f"     - set CHAIN_GUARD_ALLOW={','.join(names)} before starting Python, or\n"
+			f'     - add "allowed_packages": {json.dumps(names)} to .guardrc.\n'
+			"   An allowed package is not monitored; its own dependencies still are.\n"
+			"   Restarting without changing this blocks it again.")
 
 def _stdlib_roots():
     """Real directories that hold the interpreter's own standard library."""
@@ -159,9 +186,10 @@ class _GuardedEnviron(MutableMapping):
 				or threading.get_ident() in self._hook.exempt_threads):
 			return False
 		try:
-			return self._name(key) in DANGEROUS_ENV_VARS
+			dangerous = self._name(key) in DANGEROUS_ENV_VARS
 		except TypeError:  # unhashable / non-str key: let the real environ complain
 			return False
+		return dangerous and not self._hook.caller_allowed()
 
 	def _record(self, what):
 		self._hook.note(what)
@@ -271,8 +299,9 @@ class SafeLoader:
 				# Если поймали малварь — выбрасываем исключение
 				if self.hook.detected_in_chain:
 					msg = " + ".join(self.hook.detected_in_chain)
+					hint = _allow_hint(c.partition(".")[0] for c in (self.hook.culprits or [self.fullname]))
 					self.hook.quarantine(self.fullname, msg)
-					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}")
+					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}\n   {hint}")
 				else:
 					sys.__stdout__.write(f"   ✅ Safe\n")
 					sys.__stdout__.flush()
@@ -301,6 +330,21 @@ class SafeImportHook:
 			frame = frame.f_back
 		return self.top_level_module
 
+	def caller_allowed(self):
+		"""True when the code doing this is an allowed package: the innermost frame
+		that belongs to either an allowed module or a module of the current window
+		decides (so an allowed settings module is fine, but the package that imports
+		it is not excused)."""
+		frame = sys._getframe(1)
+		while frame is not None:
+			name = frame.f_globals.get("__name__")
+			if name in self.loaded_in_window:
+				return False
+			if _is_allowed(name):
+				return True
+			frame = frame.f_back
+		return False
+
 	def note(self, finding):
 		"""Record a finding once, naming the module that caused it when that is not
 		the module being imported (a dependency, or a thread's target)."""
@@ -318,12 +362,16 @@ class SafeImportHook:
 		dependencies pulled in on the way stay loaded (re-importing, e.g., a C
 		extension is unsafe)."""
 		names = set(self.culprits) | {blocked_import}
+		hint = _allow_hint(c.partition(".")[0] for c in (self.culprits or [blocked_import]))
 		for name in names:
-			self.quarantined[name] = f"the import of {blocked_import} was blocked ({summary})"
+			self.quarantined[name] = (f"the import of {blocked_import} was blocked ({summary})", hint)
 		_purge_modules(names)
 
 	def _block(self, finding, message):
-		"""Record the finding once and refuse the operation."""
+		"""Record the finding once and refuse the operation (unless an allowed
+		package is doing it)."""
+		if self.caller_allowed():
+			return
 		self.note(finding)
 		raise PermissionError(message)
 
@@ -375,6 +423,7 @@ class SafeImportHook:
 					if real != path_str:
 						finding += f" (-> {real})"
 					self._block(finding, f"ChainGuard: reading {path_str} blocked")
+					return
 
 	def find_spec(self, fullname, path=None, target=None):
 		if fullname in sys.builtin_module_names:
@@ -383,9 +432,11 @@ class SafeImportHook:
 		# package called `_x`, `pipx...` or `setuptools_x` skip the guard entirely.
 		if fullname.partition('.')[0] in _EXEMPT_TOP_LEVEL:
 			return None
-		for name, reason in self.quarantined.items():
+		if _is_allowed(fullname):
+			return None
+		for name, (reason, hint) in self.quarantined.items():
 			if fullname == name or fullname.startswith(name + "."):
-				raise ImportError(f"⛔ {fullname} blocked earlier: {reason}")
+				raise ImportError(f"⛔ {fullname} blocked earlier: {reason}\n   {hint}")
 
 		spec = None
 		# Проходим по всем остальным хукам и ищем спецификацию

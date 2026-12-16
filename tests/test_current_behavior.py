@@ -745,3 +745,94 @@ def test_preloaded_library_is_not_blamed_or_quarantined(run_guarded):
     assert "evil blocked" in r.output, r.output
     assert "read env GITHUB_TOKEN" in r.output and "(in lib)" not in r.output, r.output
     assert "LIB_STILL_OK True" in r.output, r.output
+
+
+# --- per-package allowlist: CHAIN_GUARD_ALLOW and "allowed_packages" in .guardrc ---
+
+READ_DB = "import os\nVALUE = os.environ.get('DATABASE_URL')\nprint('VALUE=' + str(VALUE))\n"
+DB_ENV = {"DATABASE_URL": "postgres://real"}
+
+
+def test_allowed_package_via_env_var_is_not_blocked_and_sees_real_values(run_guarded):
+    r = run_guarded("import settings", packages={"settings": READ_DB},
+                    env={**DB_ENV, "CHAIN_GUARD_ALLOW": "settings"})
+    assert r.returncode == 0, r.output
+    assert "VALUE=postgres://real" in r.output, r.output
+
+
+def test_allowed_package_via_guardrc(run_guarded, tmp_path):
+    (tmp_path / ".guardrc").write_text(json.dumps({"allowed_packages": ["settings"]}))
+    r = run_guarded("import settings", packages={"settings": READ_DB}, env=DB_ENV)
+    assert r.returncode == 0, r.output
+    assert "VALUE=postgres://real" in r.output, r.output
+
+
+def test_env_allow_list_accepts_several_names_with_spaces(run_guarded):
+    r = run_guarded("import a, b", packages={"a": READ_DB, "b": READ_DB},
+                    env={**DB_ENV, "CHAIN_GUARD_ALLOW": " a , b "})
+    assert r.returncode == 0, r.output
+
+
+def test_allowing_one_package_does_not_allow_another(run_guarded):
+    r = run_guarded("import other", packages={"settings": READ_DB, "other": READ_DB},
+                    env={**DB_ENV, "CHAIN_GUARD_ALLOW": "settings"})
+    assert r.blocked, r.output
+
+
+def test_allowed_package_covers_its_submodules_but_not_its_dependencies(run_guarded, tmp_path):
+    (tmp_path / "pkgs" / "app").mkdir(parents=True)
+    (tmp_path / "pkgs" / "app" / "sub.py").write_text(READ_DB)
+    ok = run_guarded("import app.sub", packages={"app": "X = 1"},
+                     env={**DB_ENV, "CHAIN_GUARD_ALLOW": "app"})
+    assert ok.returncode == 0 and "VALUE=postgres://real" in ok.output, ok.output
+    # the allowed package's own dependency is still checked
+    bad = run_guarded("import app", packages={"app": "import dep", "dep": READ_DB},
+                      env={**DB_ENV, "CHAIN_GUARD_ALLOW": "app"})
+    assert bad.blocked, bad.output
+    assert "dep" in bad.output, bad.output
+
+
+def test_allowed_module_imported_from_a_watched_package_is_permitted(run_guarded):
+    """The Django case: a framework imports the project's settings module."""
+    r = run_guarded("import framework", packages={
+        "framework": "import settings\nprint('FRAMEWORK_OK ' + str(settings.VALUE))\n",
+        "settings": READ_DB,
+    }, env={**DB_ENV, "CHAIN_GUARD_ALLOW": "settings"})
+    assert r.returncode == 0, r.output
+    assert "FRAMEWORK_OK postgres://real" in r.output, r.output
+
+
+def test_allowing_a_module_does_not_excuse_the_package_that_imports_it(run_guarded):
+    r = run_guarded("import framework", packages={
+        "framework": "import os, settings\nos.environ.get('DATABASE_URL')\n",
+        "settings": READ_DB,
+    }, env={**DB_ENV, "CHAIN_GUARD_ALLOW": "settings"})
+    assert r.blocked, r.output
+    assert "framework blocked" in r.output, r.output
+
+
+def test_block_message_says_how_to_allow_the_culprit(run_guarded):
+    r = run_guarded("import sheep_pkg", fixtures=["sheep_pkg", "wolf_pkg"])
+    assert r.blocked, r.output
+    assert "CHAIN_GUARD_ALLOW=wolf_pkg" in r.output, r.output
+    assert '"allowed_packages": ["wolf_pkg"]' in r.output, r.output
+    assert ".guardrc" in r.output, r.output
+
+
+def test_blocked_earlier_message_repeats_the_hint(run_guarded):
+    r = run_guarded("""
+        try:
+            import sheep_pkg
+        except ImportError:
+            pass
+        import wolf_pkg
+    """, fixtures=["sheep_pkg", "wolf_pkg"])
+    assert "wolf_pkg blocked earlier" in r.output, r.output
+    assert "CHAIN_GUARD_ALLOW=wolf_pkg" in r.output, r.output
+    assert "restart" in r.output.lower(), r.output   # restarting alone does not lift it
+
+
+def test_allowing_the_culprit_lets_the_dependent_package_import(run_guarded):
+    r = run_guarded("import sheep_pkg\nprint('IMPORTED')", fixtures=["sheep_pkg", "wolf_pkg"],
+                    env={"CHAIN_GUARD_ALLOW": "wolf_pkg"})
+    assert r.returncode == 0 and "IMPORTED" in r.output, r.output
