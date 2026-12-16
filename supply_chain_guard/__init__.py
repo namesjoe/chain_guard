@@ -3,6 +3,7 @@ import os
 import json
 import importlib.util
 import sysconfig
+import threading
 from collections.abc import MutableMapping
 from pathlib import Path
 
@@ -91,7 +92,10 @@ class _GuardedEnviron(MutableMapping):
 		return os.fsdecode(key) if isinstance(key, bytes) else key
 
 	def _is_hidden(self, key):
-		if self._hook.top_level_module is None:
+		# Only the thread that runs the import is restricted: other threads of the
+		# application keep seeing the real environment and are not blamed on the package.
+		if (self._hook.top_level_module is None
+				or threading.get_ident() != self._hook.top_level_thread):
 			return False
 		try:
 			return self._name(key) in DANGEROUS_ENV_VARS
@@ -166,6 +170,7 @@ class SafeLoader:
 
 		if is_top_level:
 			self.hook.top_level_module = self.fullname
+			self.hook.top_level_thread = threading.get_ident()
 			self.hook.detected_in_chain = []
 			sys.__stdout__.write(f"🔍 Checking: {self.fullname}")
 			sys.__stdout__.flush()
@@ -211,6 +216,7 @@ class SafeLoader:
 				import builtins
 				builtins.open = original_open
 				self.hook.top_level_module = None
+				self.hook.top_level_thread = None
 
 				# Если поймали малварь — выбрасываем исключение
 				if self.hook.detected_in_chain:
@@ -225,6 +231,7 @@ class SafeImportHook:
 	def __init__(self):
 		self.exec_depth = 0
 		self.top_level_module = None
+		self.top_level_thread = None
 		self.detected_in_chain = []
 
 	def audit_hook(self, event, args):

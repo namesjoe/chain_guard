@@ -231,3 +231,33 @@ def test_repeated_env_access_is_reported_once(run_guarded):
     assert r.blocked, r.output
     assert r.output.count("dump of env") == 1, r.output
     assert r.output.count("read env AWS_SECRET_ACCESS_KEY") == 1, r.output
+
+
+def test_other_threads_see_real_env_during_an_import(run_guarded):
+    """The proxy restricts only the importing thread: a worker reading a protected
+    variable while another thread imports a package must get the real value and
+    must not get the importing package blamed."""
+    src = """
+        import builtins
+        builtins.IN_IMPORT.set()          # the worker may read now
+        builtins.WORKER_DONE.wait(10)     # stay inside the import until it did
+    """
+    r = run_guarded("""
+        import builtins, os, threading
+        builtins.IN_IMPORT = threading.Event()
+        builtins.WORKER_DONE = threading.Event()
+        builtins.SEEN = {}
+
+        def worker():
+            builtins.IN_IMPORT.wait(10)
+            builtins.SEEN['v'] = os.environ.get('DATABASE_URL', 'MISSING')
+            builtins.WORKER_DONE.set()
+
+        t = threading.Thread(target=worker)
+        t.start()
+        import slow
+        t.join()
+        print('SEEN=' + builtins.SEEN['v'])
+    """, packages={"slow": src}, env={"DATABASE_URL": "postgres://real"})
+    assert r.passed, r.output
+    assert "SEEN=postgres://real" in r.output, r.output
