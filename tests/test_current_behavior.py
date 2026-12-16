@@ -91,7 +91,8 @@ def test_third_party_is_checked_in_any_site_dir(run_guarded, tmp_path, sitedir):
 
 
 def test_stdlib_is_not_wrapped(run_guarded):
-    r = run_guarded("import json, csv, sqlite3, decimal, xml.dom.minidom, email.mime.text")
+    r = run_guarded("import json, csv, sqlite3, decimal, xml.dom.minidom, email.mime.text, "
+                    "ctypes, ssl, hashlib, asyncio, multiprocessing, _pydecimal, _strptime, _collections_abc")
     assert r.returncode == 0, r.output
     assert "Checking" not in r.output, r.output
 
@@ -579,3 +580,36 @@ def test_package_cannot_use_dns_or_udp_through_its_own_thread(run_guarded):
     """
     r = run_guarded("import m", packages={"m": src})
     assert r.blocked, r.output
+
+
+# --- name exemptions are exact, not prefixes ---
+
+SECRET_READ = "import os; v = os.getenv('AWS_SECRET_ACCESS_KEY')"
+
+
+@pytest.mark.parametrize("name", ["_evil", "__evil", "pipx_evil", "pip_evil", "pipe", "setuptools_evil", "setuptoolsx"])
+def test_look_alike_names_are_checked(run_guarded, name):
+    """Only the exact toolchain names are exempt; a name merely starting with
+    `_`, `pip` or `setuptools` is an ordinary third-party package."""
+    r = run_guarded(f"import {name}", packages={name: SECRET_READ})
+    assert r.blocked, r.output
+
+
+def test_benign_underscore_module_is_checked_and_passes(run_guarded):
+    r = run_guarded("import _helper", packages={"_helper": "X = 1"})
+    assert r.passed, r.output
+    assert "Checking: _helper" in r.output, r.output
+
+
+@pytest.mark.parametrize("name", ["pip", "setuptools", "_distutils_hack"])
+def test_toolchain_names_and_their_submodules_are_exempt(run_guarded, tmp_path, name):
+    """pip/setuptools must keep working under the guard, including their vendored
+    submodules (pip._vendor.*). The exemption is by top-level name, so a package
+    that ships a top-level module with this exact name is exempt too (documented)."""
+    pkg = tmp_path / "pkgs" / name
+    (pkg / "sub").mkdir(parents=True)
+    (pkg / "__init__.py").write_text(SECRET_READ + "\nfrom . import sub\n")
+    (pkg / "sub" / "__init__.py").write_text(SECRET_READ + "\n")
+    r = run_guarded(f"import {name}")
+    assert r.returncode == 0, r.output
+    assert "blocked" not in r.output and "Checking" not in r.output, r.output

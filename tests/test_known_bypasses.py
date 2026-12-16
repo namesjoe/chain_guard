@@ -8,18 +8,6 @@ known_gap = pytest.mark.xfail(strict=True, reason="known bypass")
 
 
 @known_gap
-def test_underscore_module_name_is_skipped(run_guarded):
-    src = "import os; v = os.getenv('AWS_SECRET_ACCESS_KEY')"
-    assert run_guarded("import _evil", packages={"_evil": src}).blocked
-
-
-@known_gap
-def test_pip_prefixed_name_is_skipped(run_guarded):
-    src = "import os; v = os.getenv('AWS_SECRET_ACCESS_KEY')"
-    assert run_guarded("import pipx_evil", packages={"pipx_evil": src}).blocked
-
-
-@known_gap
 def test_package_can_disable_the_hook(run_guarded):
     src = """
         import os, sys
