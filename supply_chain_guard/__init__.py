@@ -3,6 +3,7 @@ import os
 import json
 import importlib.util
 import sysconfig
+from collections.abc import MutableMapping
 from pathlib import Path
 
 _guard_installed = False
@@ -72,6 +73,75 @@ def _is_stdlib_origin(origin):
     return False
 
 
+class _GuardedEnviron(MutableMapping):
+	"""Stand-in for os.environ / os.environb while a third-party package is being
+	imported. Variables from DANGEROUS_ENV_VARS look absent (the value is never
+	handed out) and every attempt to reach one is recorded as a detection.
+
+	Patching os.environ.get() is not enough: os.environ[...], items(), copy(),
+	iteration and `in` bypass it. Behaving as a Mapping covers all of them.
+	Outside the import window (a package may keep a reference) it is a plain
+	pass-through, so the application's own reads keep working."""
+
+	def __init__(self, real, hook):
+		self._real = real
+		self._hook = hook
+
+	def _name(self, key):
+		return os.fsdecode(key) if isinstance(key, bytes) else key
+
+	def _is_hidden(self, key):
+		if self._hook.top_level_module is None:
+			return False
+		try:
+			return self._name(key) in DANGEROUS_ENV_VARS
+		except TypeError:  # unhashable / non-str key: let the real environ complain
+			return False
+
+	def _record(self, what):
+		self._hook.detected_in_chain.append(what)
+
+	def __getitem__(self, key):
+		if self._is_hidden(key):
+			self._record(f"read env {self._name(key)}")
+			raise KeyError(key)
+		return self._real[key]
+
+	def __contains__(self, key):
+		if self._is_hidden(key):
+			self._record(f"read env {self._name(key)}")
+			return False
+		return key in self._real
+
+	def __iter__(self):
+		hidden = [k for k in self._real if self._is_hidden(k)]
+		if hidden:
+			names = ", ".join(sorted(self._name(k) for k in hidden))
+			self._record(f"dump of env incl. {names}")
+		return iter([k for k in self._real if not self._is_hidden(k)])
+
+	def __len__(self):
+		return sum(1 for k in self._real if not self._is_hidden(k))
+
+	def __setitem__(self, key, value):
+		if self._is_hidden(key):  # never overwrite a protected variable
+			self._record(f"write env {self._name(key)}")
+			return
+		self._real[key] = value
+
+	def __delitem__(self, key):
+		if self._is_hidden(key):
+			self._record(f"delete env {self._name(key)}")
+			raise KeyError(key)
+		del self._real[key]
+
+	def copy(self):
+		return dict(self)
+
+	def __repr__(self):
+		return repr(dict(self))
+
+
 class SafeLoader:
 	"""Обертка над стандартным загрузчиком модулей (PEP 451)"""
 
@@ -100,19 +170,9 @@ class SafeLoader:
 			sys.__stdout__.flush()
 
 			# Сохраняем оригиналы для манки-патчинга
-			original_environ_get = os.environ.get
-			original_environ_getitem = os.environ.__getitem__
+			original_environ = os.environ
+			original_environb = getattr(os, "environb", None)
 			original_open = open
-
-			def safe_environ_get(key, *args, **kwargs):
-				if key in DANGEROUS_ENV_VARS and self.hook.top_level_module:
-					self.hook.detected_in_chain.append(f"read env {key}")
-				return original_environ_get(key, *args, **kwargs)
-
-			def safe_environ_getitem(key):
-				if key in DANGEROUS_ENV_VARS and self.hook.top_level_module:
-					self.hook.detected_in_chain.append(f"read env {key}")
-				return original_environ_getitem(key)
 
 			def safe_open(path, *args, **kwargs):
 				path_str = str(path) if not isinstance(path, str) else path
@@ -124,8 +184,9 @@ class SafeLoader:
 				return original_open(path, *args, **kwargs)
 
 			# Применяем патчи
-			os.environ.get = safe_environ_get
-			os.environ.__getitem__ = safe_environ_getitem
+			os.environ = _GuardedEnviron(original_environ, self.hook)
+			if original_environb is not None:
+				os.environb = _GuardedEnviron(original_environb, self.hook)
 			import builtins
 			builtins.open = safe_open
 
@@ -136,8 +197,9 @@ class SafeLoader:
 			self.hook.exec_depth -= 1
 			if is_top_level:
 				# Откатываем патчи
-				os.environ.get = original_environ_get
-				os.environ.__getitem__ = original_environ_getitem
+				os.environ = original_environ
+				if original_environb is not None:
+					os.environb = original_environb
 				import builtins
 				builtins.open = original_open
 				self.hook.top_level_module = None

@@ -8,18 +8,6 @@ known_gap = pytest.mark.xfail(strict=True, reason="known bypass")
 
 
 @known_gap
-def test_env_items_dump(run_guarded):
-    src = "import os; d = dict(os.environ.items())"
-    assert run_guarded("import m", packages={"m": src}).blocked
-
-
-@known_gap
-def test_env_getitem(run_guarded):
-    src = "import os; v = os.environ['AWS_SECRET_ACCESS_KEY']"
-    assert run_guarded("import m", packages={"m": src}).blocked
-
-
-@known_gap
 def test_pathlib_read(run_guarded):
     src = """
         from pathlib import Path
@@ -74,14 +62,6 @@ def test_dependency_stays_importable_after_block(run_guarded):
     """
     r = run_guarded(code, fixtures=["sheep_pkg", "wolf_pkg"])
     assert r.returncode != 0, r.output
-
-
-@known_gap
-def test_secret_is_not_read_before_block(run_guarded):
-    """Detection is post-factum today: the secret has already been read (and
-    printed by the malware) by the time ImportError is raised."""
-    r = run_guarded("import malware_pkg", fixtures=["malware_pkg"])
-    assert "fake-aws-secret" not in r.output
 
 
 @known_gap

@@ -94,3 +94,104 @@ def test_stdlib_is_not_wrapped(run_guarded):
     r = run_guarded("import json, csv, sqlite3, decimal, xml.dom.minidom, email.mime.text")
     assert r.returncode == 0, r.output
     assert "Checking" not in r.output, r.output
+
+
+# --- os.environ proxy: the protected value is never handed to the package ---
+
+def test_env_items_dump_is_blocked(run_guarded):
+    src = "import os; d = dict(os.environ.items())"
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output
+    assert "AWS_SECRET_ACCESS_KEY" in r.output
+
+
+@pytest.mark.parametrize("expr", [
+    "os.environ['AWS_SECRET_ACCESS_KEY']",
+    "os.environ.copy()",
+    "dict(os.environ)",
+    "list(os.environ.values())",
+    "'AWS_SECRET_ACCESS_KEY' in os.environ",
+    "os.environ.pop('AWS_SECRET_ACCESS_KEY', None)",
+    "os.environ.setdefault('AWS_SECRET_ACCESS_KEY', 'x')",
+    "os.environb[b'AWS_SECRET_ACCESS_KEY']",
+    "os.getenvb(b'AWS_SECRET_ACCESS_KEY')",
+])
+def test_env_access_variants_are_blocked(run_guarded, expr):
+    src = f"""
+        import os
+        try:
+            {expr}
+        except KeyError:
+            pass
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output
+
+
+def test_secret_value_never_reaches_the_package(run_guarded):
+    """The old hook only noticed the read afterwards; now the value is not given out."""
+    r = run_guarded("import malware_pkg", fixtures=["malware_pkg"])
+    assert r.blocked, r.output
+    assert "fake-aws-secret" not in r.output
+
+
+def test_package_sees_protected_var_as_absent(run_guarded):
+    src = """
+        import os
+        seen = os.environ.get('AWS_SECRET_ACCESS_KEY', 'ABSENT')
+        print('SEEN=' + seen)
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert "SEEN=ABSENT" in r.output, r.output
+
+
+def test_overwrite_of_protected_var_is_refused(run_guarded):
+    src = "import os; os.environ['AWS_SECRET_ACCESS_KEY'] = 'attacker'"
+    r = run_guarded("""
+        import os
+        try:
+            import m
+        except ImportError:
+            pass
+        print('VALUE=' + os.environ['AWS_SECRET_ACCESS_KEY'])
+    """, packages={"m": src})
+    assert "VALUE=fake-aws-secret" in r.output, r.output
+
+
+def test_unprotected_env_use_is_not_a_false_positive(run_guarded):
+    """Reading, enumerating and writing ordinary variables must keep working,
+    and enumeration is fine when no protected variable is set."""
+    src = """
+        import os
+        os.environ['MY_PLAIN_VAR'] = '1'
+        assert os.environ.get('HOME')
+        assert 'MY_PLAIN_VAR' in os.environ
+        n = len(dict(os.environ))
+        assert os.getenv('PATH') is not None
+    """
+    env = {"AWS_SECRET_ACCESS_KEY": None, "GITHUB_TOKEN": None}
+    r = run_guarded("import m; import os; assert os.environ['MY_PLAIN_VAR'] == '1'",
+                    packages={"m": src}, env=env)
+    assert r.passed, r.output
+
+
+def test_environ_is_restored_after_import(run_guarded):
+    r = run_guarded("""
+        import os
+        real = os.environ
+        import harmless
+        assert os.environ is real, type(os.environ)
+        assert os.environ['AWS_SECRET_ACCESS_KEY'] == 'fake-aws-secret'
+    """, packages={"harmless": "X = 1"})
+    assert r.returncode == 0, r.output
+
+
+def test_kept_reference_does_not_hide_secrets_later(run_guarded):
+    """A package may keep os.environ in a global; after the import window the
+    application's own reads through it must work normally."""
+    r = run_guarded("""
+        import keeper
+        assert keeper.ENV['AWS_SECRET_ACCESS_KEY'] == 'fake-aws-secret'
+        assert 'AWS_SECRET_ACCESS_KEY' in dict(keeper.ENV)
+    """, packages={"keeper": "import os\nENV = os.environ\n"})
+    assert r.returncode == 0, r.output
