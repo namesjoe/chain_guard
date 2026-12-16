@@ -165,7 +165,8 @@ Known gaps. Several are tracked as regression tests (`tests/test_known_bypasses.
 
 - **Detection happens after the fact.** The secret is already read when the import fails.
 - **Incomplete coverage of reads.** `os.environ[...]`, `os.environ.items()` / `copy()`, `pathlib`, `io.open` and `os.open` are not intercepted.
-- **Incomplete coverage of actions.** UDP/`sendto`, DNS lookups, `exec*`, `spawn`, `fork` and `ctypes` are not intercepted.
+- **Incomplete coverage of actions.** UDP/`sendto`, DNS lookups, `exec*`, `spawn` and `fork` are not intercepted.
+- **Native code bypasses Python's audit events.** The guard sees file, network and process access through Python's audit events. Access made by native code is invisible to it: `ctypes` (for example `ctypes.CDLL(None).open(...)` reads a protected file without any `open` event) and C extensions. This cannot be closed from inside the process; it needs an OS-level layer (seccomp, Landlock, an egress filter). Tracked by the strict `xfail` test `test_ctypes_libc_open`.
 - **Import time only.** Nothing is watched once the import has finished.
 - **Not a security boundary.** A package running in the same process can modify or disable the guard.
 - **Name exemptions.** Top-level modules whose name starts with `_` or `pip`, and `setuptools*`, are not wrapped.
