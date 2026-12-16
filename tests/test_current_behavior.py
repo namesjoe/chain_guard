@@ -261,3 +261,17 @@ def test_other_threads_see_real_env_during_an_import(run_guarded):
     """, packages={"slow": src}, env={"DATABASE_URL": "postgres://real"})
     assert r.passed, r.output
     assert "SEEN=postgres://real" in r.output, r.output
+
+
+def test_package_cannot_read_env_through_its_own_thread(run_guarded):
+    """A thread started by the package during its import is part of the import."""
+    src = """
+        import os, threading
+        out = {}
+        t = threading.Thread(target=lambda: out.update(v=os.environ.get('AWS_SECRET_ACCESS_KEY')))
+        t.start(); t.join()
+        print('THREAD_GOT=' + repr(out['v']))
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output
+    assert "fake-aws-secret" not in r.output, r.output
