@@ -195,7 +195,13 @@ pytest
 
 - `tests/` runs every check in an isolated subprocess. `test_current_behavior.py` must pass; `test_known_bypasses.py` documents open gaps as strict `xfail` tests, so closing a gap makes its test fail until the marker is removed.
 - `test_packages/` contains small installable packages used as fixtures: a clean package, packages that read secrets or run commands at import, and a dependency chain (`sheep_pkg` depends on `wolf_pkg`).
-- CI runs the suite on Ubuntu and macOS with Python 3.9-3.13, on the Ubuntu system Python (`dist-packages` layout), and smoke-tests the installed package.
+- `tests/e2e_installed.py` is an end-to-end check of the **installed** package (not the checkout). It builds throwaway packages, imports each in a fresh process with fake secrets in the environment, and checks that the guard blocks or passes them as expected and never hands a secret over. Scenarios cover the environment (`os.environ[...]`, `os.getenv`, `dict(os.environ)`, the raw `posix.environ`), packages that act through a thread they started themselves, and the application's own threads staying unaffected while a package is imported. It refuses to run against the repository checkout. Run it after a non-editable install, from outside the repo:
+
+  ```bash
+  pip install . && cd /tmp && python /path/to/repo/tests/e2e_installed.py
+  ```
+
+- CI runs the suite on Ubuntu and macOS with Python 3.9-3.13, and on the Ubuntu system Python (`dist-packages` layout). It smoke-tests the installed package and runs `tests/e2e_installed.py` against the pip-installed copy, both in a regular environment and in the `dist-packages` layout. Windows is not tested.
 
 ## Motivation
 
