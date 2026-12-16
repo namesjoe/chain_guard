@@ -836,3 +836,33 @@ def test_allowing_the_culprit_lets_the_dependent_package_import(run_guarded):
     r = run_guarded("import sheep_pkg\nprint('IMPORTED')", fixtures=["sheep_pkg", "wolf_pkg"],
                     env={"CHAIN_GUARD_ALLOW": "wolf_pkg"})
     assert r.returncode == 0 and "IMPORTED" in r.output, r.output
+
+
+# --- status lines go to stderr, never stdout ---
+
+def test_guard_writes_nothing_to_stdout(run_guarded):
+    """stdout may be a data channel (JSON, a protocol): the guard must not touch it."""
+    r = run_guarded("import harmless\nprint('PAYLOAD')", packages={"harmless": "X = 1"})
+    assert r.returncode == 0, r.output
+    assert r.stdout == "PAYLOAD\n", repr(r.stdout)
+
+
+def test_status_lines_are_on_stderr(run_guarded):
+    r = run_guarded("import harmless", packages={"harmless": "X = 1"})
+    assert "Supply Chain Guard installed" in r.stderr, r.output
+    assert "Checking: harmless" in r.stderr and "Safe" in r.stderr, r.output
+
+
+def test_blocked_import_reports_on_stderr_only(run_guarded):
+    r = run_guarded("import malware_pkg", fixtures=["malware_pkg"])
+    assert r.blocked, r.output
+    assert "blocked" in r.stderr, r.output
+    assert "blocked" not in r.stdout and "Checking" not in r.stdout, repr(r.stdout)
+
+
+def test_blocked_marker_starts_on_its_own_line(run_guarded):
+    """The traceback must not be glued to the 'Checking' line."""
+    r = run_guarded("import malware_pkg", fixtures=["malware_pkg"])
+    assert "Checking: malware_pkg" in r.stderr, r.output
+    assert "Checking: malware_pkgTraceback" not in r.stderr, r.stderr
+    assert "Checking: malware_pkg   ⛔ blocked" in r.stderr, r.stderr

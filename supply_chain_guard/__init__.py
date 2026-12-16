@@ -31,6 +31,21 @@ DANGEROUS_PATHS = {
 	'/proc/self/environ',  # the environment as a file (Linux)
 }
 
+def _write(text):
+    """Status output goes to stderr: stdout may be a data channel (JSON, a protocol).
+    Written to the original stream so redirects inside a package cannot hide it."""
+    stream = sys.__stderr__
+    if stream is None:  # e.g. pythonw / some embedded interpreters
+        return
+    try:
+        stream.write(text)
+        stream.flush()
+    except Exception:
+        pass
+
+def _log(message):
+    _write(message + "\n")
+
 def _load_enterprise_config():
     """Loads custom rules from .guardrc or guard_config.json if present."""
     env_path = os.environ.get("GUARD_CONFIG_PATH")
@@ -48,7 +63,7 @@ def _load_enterprise_config():
                 DANGEROUS_PATHS.update(data["blocked_paths"])
             if "allowed_packages" in data and isinstance(data["allowed_packages"], list):
                 ALLOWED_PACKAGES.update(str(n).strip() for n in data["allowed_packages"] if str(n).strip())
-        print(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
+        _log(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
     except Exception:
         pass
 
@@ -262,8 +277,7 @@ class SafeLoader:
 			self.hook.detected_in_chain = []
 			self.hook.culprits = []
 			self.hook.loaded_in_window = set()
-			sys.__stdout__.write(f"🔍 Checking: {self.fullname}")
-			sys.__stdout__.flush()
+			_write(f"🔍 Checking: {self.fullname}")
 
 			# Сохраняем оригиналы для манки-патчинга
 			original_environ = os.environ
@@ -301,10 +315,10 @@ class SafeLoader:
 					msg = " + ".join(self.hook.detected_in_chain)
 					hint = _allow_hint(c.partition(".")[0] for c in (self.hook.culprits or [self.fullname]))
 					self.hook.quarantine(self.fullname, msg)
+					_write("   ⛔ blocked\n")
 					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}\n   {hint}")
 				else:
-					sys.__stdout__.write(f"   ✅ Safe\n")
-					sys.__stdout__.flush()
+					_write("   ✅ Safe\n")
 
 
 class SafeImportHook:
@@ -475,7 +489,7 @@ def install():
 	if not any(isinstance(h, SafeImportHook) for h in sys.meta_path):
 		sys.meta_path.insert(0, hook)
 		sys.addaudithook(hook.audit_hook)
-		print("✅ Supply Chain Guard installed")
+		_log("✅ Supply Chain Guard installed")
 		_guard_installed = True
 
 
