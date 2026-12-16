@@ -195,3 +195,26 @@ def test_kept_reference_does_not_hide_secrets_later(run_guarded):
         assert 'AWS_SECRET_ACCESS_KEY' in dict(keeper.ENV)
     """, packages={"keeper": "import os\nENV = os.environ\n"})
     assert r.returncode == 0, r.output
+
+
+def test_raw_native_environ_is_protected(run_guarded):
+    """`import posix; posix.environ` is the raw dict os.environ was built from."""
+    src = """
+        import posix
+        v = posix.environ.get(b'AWS_SECRET_ACCESS_KEY')
+        print('GOT=' + repr(v))
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output
+    assert "fake-aws-secret" not in r.output
+
+
+def test_native_environ_is_restored_after_import(run_guarded):
+    r = run_guarded("""
+        import posix
+        real = posix.environ
+        import harmless
+        assert posix.environ is real, type(posix.environ)
+        assert posix.environ[b'AWS_SECRET_ACCESS_KEY'] == b'fake-aws-secret'
+    """, packages={"harmless": "X = 1"})
+    assert r.returncode == 0, r.output

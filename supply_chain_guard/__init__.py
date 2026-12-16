@@ -172,6 +172,9 @@ class SafeLoader:
 			# Сохраняем оригиналы для манки-патчинга
 			original_environ = os.environ
 			original_environb = getattr(os, "environb", None)
+			# posix.environ / nt.environ is the raw dict os.environ was built from
+			native_mod = sys.modules.get("posix") or sys.modules.get("nt")
+			original_native = getattr(native_mod, "environ", None)
 			original_open = open
 
 			def safe_open(path, *args, **kwargs):
@@ -187,6 +190,8 @@ class SafeLoader:
 			os.environ = _GuardedEnviron(original_environ, self.hook)
 			if original_environb is not None:
 				os.environb = _GuardedEnviron(original_environb, self.hook)
+			if original_native is not None:
+				native_mod.environ = _GuardedEnviron(original_native, self.hook)
 			import builtins
 			builtins.open = safe_open
 
@@ -200,6 +205,8 @@ class SafeLoader:
 				os.environ = original_environ
 				if original_environb is not None:
 					os.environb = original_environb
+				if original_native is not None:
+					native_mod.environ = original_native
 				import builtins
 				builtins.open = original_open
 				self.hook.top_level_module = None
