@@ -93,8 +93,7 @@ The guard works with built-in defaults. To add your own rules, put a `.guardrc` 
 {
   "version": "1.0",
   "blocked_env_vars": ["INTERNAL_CORP_TOKEN", "CUSTOM_DB_PASS"],
-  "blocked_paths": ["/etc/internal_certs"],
-  "allowed_packages": ["myproject_settings"]
+  "blocked_paths": ["/etc/internal_certs"]
 }
 ```
 
@@ -117,7 +116,13 @@ When the guard blocks a package you trust (typically your own module that reads 
 export CHAIN_GUARD_ALLOW=myproject_settings,internal_lib     # comma-separated import names
 ```
 
-or in `.guardrc`: `"allowed_packages": ["myproject_settings", "internal_lib"]`.
+or in the JSON file that `GUARD_CONFIG_PATH` points to:
+
+```json
+{ "allowed_packages": ["myproject_settings", "internal_lib"] }
+```
+
+`allowed_packages` is **not honoured in a `.guardrc` found in the working directory** (it is ignored with a warning). Any code running in that directory can write the file, including a package during its own import, and would otherwise be able to allow itself on the next run. `CHAIN_GUARD_ALLOW` and the file named by `GUARD_CONFIG_PATH` are chosen by whoever starts the process. `blocked_env_vars` and `blocked_paths` can only make the guard stricter, so they are still read from `./.guardrc`.
 
 - An allowed package is **not wrapped and not restricted**: it sees the real environment variables, files and network. Only allow code you trust.
 - `pkg` also allows `pkg.sub`. The allowed package's **own dependencies are still checked**.
@@ -129,7 +134,9 @@ or in `.guardrc`: `"allowed_packages": ["myproject_settings", "internal_lib"]`.
    read env GITHUB_TOKEN (in wolf_pkg)
    To allow wolf_pkg (only if you trust it), either:
      - set CHAIN_GUARD_ALLOW=wolf_pkg before starting Python, or
-     - add "allowed_packages": ["wolf_pkg"] to .guardrc.
+     - add "allowed_packages": ["wolf_pkg"] to the JSON file that
+       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not
+       trusted for this).
    An allowed package is not monitored; its own dependencies still are.
    Restarting without changing this blocks it again.
 ```
