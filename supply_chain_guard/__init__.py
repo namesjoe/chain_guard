@@ -22,6 +22,7 @@ DANGEROUS_PATHS = {
 	'/.ssh', '/.aws', '/.config/gcloud',
 	'/.github', '/.kube',
 	'/root/.ssh', '/root/.aws',
+	'/proc/self/environ',  # the environment as a file (Linux)
 }
 
 def _load_enterprise_config():
@@ -187,25 +188,13 @@ class SafeLoader:
 			# posix.environ / nt.environ is the raw dict os.environ was built from
 			native_mod = sys.modules.get("posix") or sys.modules.get("nt")
 			original_native = getattr(native_mod, "environ", None)
-			original_open = open
 
-			def safe_open(path, *args, **kwargs):
-				path_str = str(path) if not isinstance(path, str) else path
-				path_str = os.path.expanduser(path_str)
-				for danger in DANGEROUS_PATHS:
-					if danger in path_str:
-						self.hook.detected_in_chain.append(f"read file {path_str}")
-						break
-				return original_open(path, *args, **kwargs)
-
-			# Применяем патчи
+			# Применяем патчи (файлы ловит аудит-событие `open`, см. audit_hook)
 			os.environ = _GuardedEnviron(original_environ, self.hook)
 			if original_environb is not None:
 				os.environb = _GuardedEnviron(original_environb, self.hook)
 			if original_native is not None:
 				native_mod.environ = _GuardedEnviron(original_native, self.hook)
-			import builtins
-			builtins.open = safe_open
 
 		try:
 			# Делегируем реальную загрузку модулю Python
@@ -219,8 +208,6 @@ class SafeLoader:
 					os.environb = original_environb
 				if original_native is not None:
 					native_mod.environ = original_native
-				import builtins
-				builtins.open = original_open
 				self.hook.top_level_module = None
 				self.hook.exempt_threads = frozenset()
 
@@ -257,6 +244,23 @@ class SafeImportHook:
 			address = args[1] if len(args) > 1 else args[0]
 			self.detected_in_chain.append(f"network connection to {address}")
 			raise PermissionError(f"ChainGuard: Network connection blocked to {address}")
+
+		elif event == "open":
+			# Fired by open(), io.open, os.open and pathlib *before* the file is
+			# opened, so a sensitive file is refused instead of read-then-reported.
+			path = args[0]
+			if isinstance(path, int):  # an already open file descriptor
+				return
+			try:
+				path_str = os.path.expanduser(os.fsdecode(path))
+			except TypeError:
+				return
+			for danger in DANGEROUS_PATHS:
+				if danger in path_str:
+					finding = f"read file {path_str}"
+					if finding not in self.detected_in_chain:
+						self.detected_in_chain.append(finding)
+					raise PermissionError(f"ChainGuard: reading {path_str} blocked")
 
 	def find_spec(self, fullname, path=None, target=None):
 		if fullname.startswith('_') or fullname in sys.builtin_module_names:

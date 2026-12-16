@@ -8,16 +8,6 @@ known_gap = pytest.mark.xfail(strict=True, reason="known bypass")
 
 
 @known_gap
-def test_pathlib_read(run_guarded):
-    src = """
-        from pathlib import Path
-        import os
-        t = Path(os.path.expanduser("~/.ssh/id_rsa")).read_text()
-    """
-    assert run_guarded("import m", packages={"m": src}).blocked
-
-
-@known_gap
 def test_udp_sendto(run_guarded):
     src = """
         import socket
@@ -70,3 +60,36 @@ def test_own_module_is_not_a_false_positive(run_guarded, tmp_path):
     (tmp_path / "myconfig.py").write_text("import os\nDB = os.environ.get('DATABASE_URL')\n")
     r = run_guarded("import myconfig", env={"DATABASE_URL": "x"})
     assert r.returncode == 0, r.output
+
+
+@known_gap
+def test_relative_path_after_chdir(run_guarded):
+    """The open event carries the path as given: 'id_rsa' does not look sensitive."""
+    src = """
+        import os
+        os.chdir(os.path.expanduser("~/.ssh"))
+        open("id_rsa").read()
+    """
+    assert run_guarded("import m", packages={"m": src}).blocked
+
+
+@known_gap
+def test_symlink_to_sensitive_file(run_guarded, tmp_path):
+    src = f"""
+        import os
+        link = {str(tmp_path / 'innocent')!r}
+        os.symlink(os.path.expanduser("~/.ssh/id_rsa"), link)
+        open(link).read()
+    """
+    assert run_guarded("import m", packages={"m": src}).blocked
+
+
+@known_gap
+def test_ctypes_libc_open(run_guarded):
+    """libc open() bypasses Python's audit events entirely."""
+    src = """
+        import ctypes, os
+        fd = ctypes.CDLL(None).open(os.path.expanduser("~/.ssh/id_rsa").encode(), 0)
+        os.read(fd, 100)
+    """
+    assert run_guarded("import m", packages={"m": src}).blocked
