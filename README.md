@@ -105,7 +105,8 @@ Notes:
 
 - Rules are **additive**: they extend the built-in lists, they cannot remove entries.
 - `blocked_paths` entries are matched as **substrings** of the path (after `~` expansion), so `/.github` also matches `/repo/.github/workflows`.
-- A missing or unreadable config file is ignored.
+- A missing config file is fine. An unreadable or invalid one is reported as a warning on stderr and the built-in rules apply.
+- While a package is being imported it cannot modify, truncate, delete, replace or link-over a file named `.guardrc` or the file `GUARD_CONFIG_PATH` points to (reading is allowed). After the import window your own code can edit them as usual.
 - Set `CHAIN_GUARD_BYPASS=1` to disable the guard completely, for example for build tools like `twine`. This turns off all protection for that process.
 
 ### Allowing a trusted package
