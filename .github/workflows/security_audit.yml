@@ -60,6 +60,11 @@ jobs:
             echo "ok: sheep_pkg blocked"
           fi
 
+      - name: End-to-end scenarios on the installed package
+        # Environment proxy, raw posix.environ, threads: see tests/e2e_installed.py
+        working-directory: ${{ runner.temp }}
+        run: python "${{ github.workspace }}/tests/e2e_installed.py"
+
   ubuntu-system-python:
     # Platform parity: the matrix above uses setup-python (site-packages under
     # /opt/hostedtoolcache). Real Ubuntu users run the distro Python, where
@@ -100,3 +105,7 @@ jobs:
           else
             echo "FAIL: clean_pkg was blocked"; exit 1
           fi
+
+      - name: End-to-end scenarios on the dist-packages install
+        working-directory: ${{ runner.temp }}
+        run: /usr/bin/python3 "${{ github.workspace }}/tests/e2e_installed.py"
