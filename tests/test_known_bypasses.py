@@ -8,16 +8,6 @@ known_gap = pytest.mark.xfail(strict=True, reason="known bypass")
 
 
 @known_gap
-def test_udp_sendto(run_guarded):
-    src = """
-        import socket
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.sendto(b"x", ("127.0.0.1", 9))
-    """
-    assert run_guarded("import m", packages={"m": src}).blocked
-
-
-@known_gap
 def test_underscore_module_name_is_skipped(run_guarded):
     src = "import os; v = os.getenv('AWS_SECRET_ACCESS_KEY')"
     assert run_guarded("import _evil", packages={"_evil": src}).blocked
@@ -71,3 +61,25 @@ def test_ctypes_libc_open(run_guarded):
         os.read(fd, 100)
     """
     assert run_guarded("import m", packages={"m": src}).blocked
+
+
+@known_gap
+def test_send_on_preconnected_socket(run_guarded):
+    """send()/sendall() on an already connected socket raise no audit event, so a
+    package that finds one (here via gc; in real life e.g. an inherited fd or the
+    application's own connection) can push data out without any connect()."""
+    code = """
+        import socket
+        a, b = socket.socketpair()      # stands in for a connection the app already holds
+        import m
+    """
+    src = """
+        import gc, socket
+        for o in gc.get_objects():
+            if isinstance(o, socket.socket) and o.family == socket.AF_UNIX:
+                try:
+                    o.send(b"stolen")
+                except OSError:
+                    pass
+    """
+    assert run_guarded(code, packages={"m": src}).blocked

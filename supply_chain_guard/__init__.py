@@ -2,6 +2,7 @@ import sys
 import os
 import json
 import importlib.util
+import ipaddress
 import sysconfig
 import threading
 from collections.abc import MutableMapping
@@ -73,6 +74,37 @@ def _is_stdlib_origin(origin):
             parts = real[len(root) + 1:].split(os.sep)
             return not (_THIRD_PARTY_DIRS & set(parts))
     return False
+
+
+# Audit events that start another program or process.
+_PROCESS_EVENTS = {"os.system", "subprocess.Popen", "os.exec", "os.posix_spawn",
+				   "os.spawn", "os.fork", "os.forkpty"}
+# Audit events that send data to a chosen address without connect().
+_SEND_EVENTS = {"socket.sendto", "socket.sendmsg"}
+# Forward DNS lookups: the looked-up name itself can carry stolen data out.
+# (Reverse lookups put only an IP on the wire, so they are not blocked.)
+_DNS_EVENTS = {"socket.getaddrinfo", "socket.gethostbyname"}
+
+
+def _process_target(event, args):
+	if event in ("os.fork", "os.forkpty"):
+		return event
+	value = args[1] if event == "os.spawn" and len(args) > 1 else (args[0] if args else event)
+	return os.fsdecode(value) if isinstance(value, bytes) else value
+
+
+def _is_dns_name(host):
+	"""True for a real host name; False for None, "" and IP literals, which do not
+	put any attacker-chosen name on the wire."""
+	if isinstance(host, bytes):
+		host = os.fsdecode(host)
+	if not isinstance(host, str) or not host:
+		return False
+	try:
+		ipaddress.ip_address(host)
+	except ValueError:
+		return True
+	return False
 
 
 def _other_live_threads():
@@ -227,6 +259,12 @@ class SafeImportHook:
 		self.exempt_threads = frozenset()
 		self.detected_in_chain = []
 
+	def _block(self, finding, message):
+		"""Record the finding once and refuse the operation."""
+		if finding not in self.detected_in_chain:
+			self.detected_in_chain.append(finding)
+		raise PermissionError(message)
+
 	def audit_hook(self, event, args):
 		if not self.top_level_module:
 			return
@@ -235,15 +273,26 @@ class SafeImportHook:
 		if threading.get_ident() in self.exempt_threads:
 			return
 
-		if event in ("os.system", "subprocess.Popen"):
-			command = args[0]
-			self.detected_in_chain.append(f"process execution ({command})")
-			raise PermissionError(f"ChainGuard: OS command execution blocked: {command}")
+		if event in _PROCESS_EVENTS:
+			command = _process_target(event, args)
+			self._block(f"process execution ({command})",
+						f"ChainGuard: OS command execution blocked: {command}")
 
 		elif event == "socket.connect":
 			address = args[1] if len(args) > 1 else args[0]
-			self.detected_in_chain.append(f"network connection to {address}")
-			raise PermissionError(f"ChainGuard: Network connection blocked to {address}")
+			self._block(f"network connection to {address}",
+						f"ChainGuard: Network connection blocked to {address}")
+
+		elif event in _SEND_EVENTS:
+			address = args[1] if len(args) > 1 else None
+			self._block(f"network send to {address}",
+						f"ChainGuard: Network send blocked to {address}")
+
+		elif event in _DNS_EVENTS:
+			host = args[0] if args else None
+			if _is_dns_name(host):
+				name = os.fsdecode(host) if isinstance(host, bytes) else host
+				self._block(f"DNS lookup of {name}", f"ChainGuard: DNS lookup blocked: {name}")
 
 		elif event == "open":
 			# Fired by open(), io.open, os.open and pathlib *before* the file is
@@ -263,9 +312,7 @@ class SafeImportHook:
 					finding = f"read file {path_str}"
 					if real != path_str:
 						finding += f" (-> {real})"
-					if finding not in self.detected_in_chain:
-						self.detected_in_chain.append(finding)
-					raise PermissionError(f"ChainGuard: reading {path_str} blocked")
+					self._block(finding, f"ChainGuard: reading {path_str} blocked")
 
 	def find_spec(self, fullname, path=None, target=None):
 		if fullname.startswith('_') or fullname in sys.builtin_module_names:
