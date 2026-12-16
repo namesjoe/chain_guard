@@ -99,7 +99,8 @@ class _GuardedEnviron(MutableMapping):
 			return False
 
 	def _record(self, what):
-		self._hook.detected_in_chain.append(what)
+		if what not in self._hook.detected_in_chain:  # one line per distinct finding
+			self._hook.detected_in_chain.append(what)
 
 	def __getitem__(self, key):
 		if self._is_hidden(key):

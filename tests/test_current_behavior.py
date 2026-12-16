@@ -218,3 +218,16 @@ def test_native_environ_is_restored_after_import(run_guarded):
         assert posix.environ[b'AWS_SECRET_ACCESS_KEY'] == b'fake-aws-secret'
     """, packages={"harmless": "X = 1"})
     assert r.returncode == 0, r.output
+
+
+def test_repeated_env_access_is_reported_once(run_guarded):
+    src = """
+        import os
+        for _ in range(5):
+            dict(os.environ)
+            os.environ.get('AWS_SECRET_ACCESS_KEY')
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output
+    assert r.output.count("dump of env") == 1, r.output
+    assert r.output.count("read env AWS_SECRET_ACCESS_KEY") == 1, r.output
