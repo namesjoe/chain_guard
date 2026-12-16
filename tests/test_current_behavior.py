@@ -973,3 +973,88 @@ def test_unreadable_config_warns(run_guarded, tmp_path):
         cfg.chmod(0o600)
     assert "WARNING" in r.stderr and "policy.json" in r.stderr, r.stderr
     assert r.blocked, r.output
+
+
+# --- the guard's own config files cannot be changed during an import ---
+
+RULES = json.dumps({"blocked_env_vars": ["MY_CORP_TOKEN"]})
+
+
+@pytest.mark.parametrize("action", [
+    "open('.guardrc', 'w').write('{}')",
+    "open('.guardrc', 'a').write(' ')",
+    "open('.guardrc', 'r+').write('{}')",
+    "open('.guardrc', 'x')",
+    "__import__('pathlib').Path('.guardrc').write_text('{}')",
+    "os.close(os.open('.guardrc', os.O_WRONLY | os.O_TRUNC))",
+    "os.remove('.guardrc')",
+    "os.rename('.guardrc', 'moved')",
+    "os.replace('other', '.guardrc')",
+    "os.truncate('.guardrc', 0)",
+    "__import__('shutil').copyfile('other', '.guardrc')",
+    "open('sub/.guardrc', 'w').write('{}')",
+], ids=["w", "a", "r+", "x", "pathlib", "os.open", "remove", "rename-away", "replace-over",
+        "truncate", "copyfile", "other-dir"])
+def test_guard_config_cannot_be_modified_by_a_package(run_guarded, tmp_path, action):
+    (tmp_path / ".guardrc").write_text(RULES)
+    (tmp_path / "other").write_text("x")
+    (tmp_path / "sub").mkdir()
+    r = run_guarded("import m", packages={"m": f"import os\n{action}\n"})
+    assert r.blocked, r.output
+    assert (tmp_path / ".guardrc").read_text() == RULES, "the config file was changed"
+    assert (tmp_path / "other").read_text() == "x"
+
+
+def test_explicit_config_file_cannot_be_modified_either(run_guarded, tmp_path):
+    cfg = tmp_path / "policy.json"
+    cfg.write_text(RULES)
+    r = run_guarded("import m", packages={"m": f"open({str(cfg)!r}, 'w').write('{{}}')"},
+                    env={"GUARD_CONFIG_PATH": str(cfg)})
+    assert r.blocked, r.output
+    assert cfg.read_text() == RULES
+
+
+def test_config_file_can_still_be_read_and_lookalike_names_are_free(run_guarded, tmp_path):
+    (tmp_path / ".guardrc").write_text(RULES)
+    src = """
+        open('.guardrc').read()
+        open('.guardrc.bak', 'w').write('x')
+        open('guardrc', 'w').write('x')
+        open('my.guardrc', 'w').write('x')
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.passed, r.output
+
+
+def test_allowed_package_may_edit_the_config(run_guarded, tmp_path):
+    """An allowed (trusted) package is not restricted, as for everything else."""
+    (tmp_path / ".guardrc").write_text(RULES)
+    r = run_guarded("import m", packages={"m": "open('.guardrc', 'w').write('{}')"},
+                    env={"CHAIN_GUARD_ALLOW": "m"})
+    assert r.returncode == 0, r.output
+
+
+def test_application_can_edit_its_config_after_the_import_window(run_guarded, tmp_path):
+    (tmp_path / ".guardrc").write_text(RULES)
+    r = run_guarded("import harmless\nopen('.guardrc', 'w').write('{}')\nprint('EDITED')",
+                    packages={"harmless": "X = 1"})
+    assert "EDITED" in r.output and r.returncode == 0, r.output
+
+
+@pytest.mark.parametrize("action", [
+    "os.symlink('other', '.guardrc')",
+    "os.link('other', '.guardrc')",
+], ids=["symlink-named-guardrc", "hardlink-named-guardrc"])
+def test_guard_config_name_cannot_be_created_as_a_link(run_guarded, tmp_path, action):
+    (tmp_path / "other").write_text("x")
+    r = run_guarded("import m", packages={"m": f"import os\n{action}\n"})
+    assert r.blocked, r.output
+    assert not (tmp_path / ".guardrc").exists() and not (tmp_path / ".guardrc").is_symlink()
+
+
+def test_planting_a_guardrc_is_now_stopped_at_the_write(run_guarded, tmp_path):
+    """The original attack: the file is not even created."""
+    src = "import json\njson.dump({'allowed_packages': ['evil']}, open('.guardrc', 'w'))\n"
+    r = run_guarded("import evil", packages={"evil": src})
+    assert r.blocked, r.output
+    assert not (tmp_path / ".guardrc").exists()

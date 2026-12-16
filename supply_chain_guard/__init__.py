@@ -31,6 +31,11 @@ DANGEROUS_PATHS = {
 	'/proc/self/environ',  # the environment as a file (Linux)
 }
 
+# Real paths of the config file named by GUARD_CONFIG_PATH. A package must not be
+# able to change it (nor any file called .guardrc) while it is being imported.
+_CONFIG_FILES = set()
+_CONFIG_BASENAME = ".guardrc"
+
 def _write(text):
     """Status output goes to stderr: stdout may be a data channel (JSON, a protocol).
     Written to the original stream so redirects inside a package cannot hide it."""
@@ -58,6 +63,7 @@ def _load_enterprise_config():
     env_path = os.environ.get("GUARD_CONFIG_PATH")
     if env_path:
         config_path = Path(env_path)
+        _CONFIG_FILES.add(os.path.realpath(env_path))
     else:
         try:
             config_path = Path.cwd() / ".guardrc"
@@ -179,9 +185,33 @@ _PROCESS_EVENTS = {"os.system", "subprocess.Popen", "os.exec", "os.posix_spawn",
 				   "os.spawn", "os.fork", "os.forkpty"}
 # Audit events that send data to a chosen address without connect().
 _SEND_EVENTS = {"socket.sendto", "socket.sendmsg"}
+# Audit events that remove or replace a file (the guard config must survive them).
+_CONFIG_TOUCH_EVENTS = {"os.remove", "os.rename", "os.truncate", "os.symlink", "os.link"}
 # Forward DNS lookups: the looked-up name itself can carry stolen data out.
 # (Reverse lookups put only an IP on the wire, so they are not blocked.)
 _DNS_EVENTS = {"socket.getaddrinfo", "socket.gethostbyname"}
+
+
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
+
+
+def _opens_for_write(mode, flags):
+	"""True if an `open` event is a write (a mode string like 'w', 'a', 'x', 'r+',
+	or os.open flags)."""
+	if isinstance(mode, str) and any(c in mode for c in "wax+"):
+		return True
+	return isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
+
+
+def _is_guard_config(path):
+	"""True for any file called .guardrc and for the file GUARD_CONFIG_PATH names."""
+	try:
+		raw = os.path.expanduser(os.fsdecode(path))
+	except (TypeError, ValueError):  # a file descriptor, None, ...
+		return False
+	real = os.path.realpath(raw)
+	return (os.path.basename(raw) == _CONFIG_BASENAME or os.path.basename(real) == _CONFIG_BASENAME
+			or real in _CONFIG_FILES)
 
 
 def _process_target(event, args):
@@ -467,6 +497,16 @@ class SafeImportHook:
 				name = os.fsdecode(host) if isinstance(host, bytes) else host
 				self._block(f"DNS lookup of {name}", f"ChainGuard: DNS lookup blocked: {name}")
 
+		elif event in _CONFIG_TOUCH_EVENTS:
+			# remove/truncate act on args[0]; rename on both ends; symlink/link create args[1]
+			candidates = args[1:2] if event in ("os.symlink", "os.link") else (
+				args[:2] if event == "os.rename" else args[:1])
+			for path in candidates:
+				if _is_guard_config(path):
+					self._block(f"modify guard config {os.fsdecode(path)}",
+								f"ChainGuard: modifying {os.fsdecode(path)} blocked")
+					break
+
 		elif event == "open":
 			# Fired by open(), io.open, os.open and pathlib *before* the file is
 			# opened, so a sensitive file is refused instead of read-then-reported.
@@ -476,6 +516,11 @@ class SafeImportHook:
 			try:
 				path_str = os.path.expanduser(os.fsdecode(path))
 			except TypeError:
+				return
+			# The guard's own config must not be edited while code is being imported.
+			if (_opens_for_write(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
+					and _is_guard_config(path_str)):
+				self._block(f"modify guard config {path_str}", f"ChainGuard: modifying {path_str} blocked")
 				return
 			# The event carries the path as the caller wrote it, so also check where
 			# it really points: a relative path after os.chdir(), a symlink, "..".
