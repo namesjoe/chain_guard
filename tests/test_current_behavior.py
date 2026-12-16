@@ -519,7 +519,7 @@ def test_dns_lookup_names_the_host_in_the_message(run_guarded):
     "socket.getaddrinfo(None, 80)",
     "socket.gethostbyname('127.0.0.1')",
     "socket.getaddrinfo('::1', 80)",
-    "socket.getfqdn()",
+    "socket.getfqdn('127.0.0.1')",
     "socket.gethostbyaddr('127.0.0.1')",
     "socket.getnameinfo(('127.0.0.1', 80), 0)",
     "socket.gethostname()",
