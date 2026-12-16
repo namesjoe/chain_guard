@@ -440,3 +440,38 @@ def test_package_cannot_read_files_through_its_own_thread(run_guarded):
     r = run_guarded("import m", packages={"m": src})
     assert r.blocked, r.output
     assert "FAKE PRIVATE KEY" not in r.output, r.output
+
+
+# --- paths are compared after normalisation (cwd, symlinks, ..) ---
+
+def test_relative_path_after_chdir_is_blocked(run_guarded):
+    src = """
+        import os
+        os.chdir(os.path.expanduser("~/.ssh"))
+        print(open("id_rsa").read())
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output
+    assert "FAKE PRIVATE KEY" not in r.output, r.output
+
+
+@pytest.mark.parametrize("target, leaf", [
+    ("~/.ssh/id_rsa", ""),   # symlink to the file
+    ("~/.ssh", "/id_rsa"),   # symlink to the directory
+])
+def test_symlink_to_sensitive_path_is_blocked(run_guarded, tmp_path, target, leaf):
+    src = f"""
+        import os
+        link = {str(tmp_path / 'innocent')!r}
+        os.symlink(os.path.expanduser({target!r}), link)
+        print(open(link + {leaf!r}).read())
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output
+    assert "FAKE PRIVATE KEY" not in r.output, r.output
+
+
+def test_dotdot_path_is_blocked(run_guarded):
+    src = "import os; open(os.path.expanduser('~/x/../.ssh/id_rsa')).read()"
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output

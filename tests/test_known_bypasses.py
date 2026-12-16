@@ -63,28 +63,6 @@ def test_own_module_is_not_a_false_positive(run_guarded, tmp_path):
 
 
 @known_gap
-def test_relative_path_after_chdir(run_guarded):
-    """The open event carries the path as given: 'id_rsa' does not look sensitive."""
-    src = """
-        import os
-        os.chdir(os.path.expanduser("~/.ssh"))
-        open("id_rsa").read()
-    """
-    assert run_guarded("import m", packages={"m": src}).blocked
-
-
-@known_gap
-def test_symlink_to_sensitive_file(run_guarded, tmp_path):
-    src = f"""
-        import os
-        link = {str(tmp_path / 'innocent')!r}
-        os.symlink(os.path.expanduser("~/.ssh/id_rsa"), link)
-        open(link).read()
-    """
-    assert run_guarded("import m", packages={"m": src}).blocked
-
-
-@known_gap
 def test_ctypes_libc_open(run_guarded):
     """libc open() bypasses Python's audit events entirely."""
     src = """

@@ -255,9 +255,14 @@ class SafeImportHook:
 				path_str = os.path.expanduser(os.fsdecode(path))
 			except TypeError:
 				return
+			# The event carries the path as the caller wrote it, so also check where
+			# it really points: a relative path after os.chdir(), a symlink, "..".
+			real = os.path.realpath(path_str)
 			for danger in DANGEROUS_PATHS:
-				if danger in path_str:
+				if danger in path_str or danger in real:
 					finding = f"read file {path_str}"
+					if real != path_str:
+						finding += f" (-> {real})"
 					if finding not in self.detected_in_chain:
 						self.detected_in_chain.append(finding)
 					raise PermissionError(f"ChainGuard: reading {path_str} blocked")
