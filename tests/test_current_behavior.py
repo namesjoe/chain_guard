@@ -1,5 +1,6 @@
 """What the guard does today. These must pass."""
 import json
+import os
 
 import pytest
 
@@ -838,7 +839,7 @@ def test_allowing_the_culprit_lets_the_dependent_package_import(run_guarded):
     assert r.returncode == 0 and "IMPORTED" in r.output, r.output
 
 
-# --- status lines go to stderr, never stdout ---
+# --- status lines go to stderr; a broken config is reported loudly, not ignored ---
 
 def test_guard_writes_nothing_to_stdout(run_guarded):
     """stdout may be a data channel (JSON, a protocol): the guard must not touch it."""
@@ -866,3 +867,75 @@ def test_blocked_marker_starts_on_its_own_line(run_guarded):
     assert "Checking: malware_pkg" in r.stderr, r.output
     assert "Checking: malware_pkgTraceback" not in r.stderr, r.stderr
     assert "Checking: malware_pkg   ⛔ blocked" in r.stderr, r.stderr
+
+
+def _config_run(run_guarded, tmp_path, text=None, **env):
+    if text is not None:
+        (tmp_path / ".guardrc").write_text(text)
+    return run_guarded("import malware_pkg", fixtures=["malware_pkg"], env=env or None)
+
+
+def test_invalid_json_config_warns_and_keeps_builtin_protection(run_guarded, tmp_path):
+    r = _config_run(run_guarded, tmp_path, "{ this is not json")
+    assert "WARNING" in r.stderr and ".guardrc" in r.stderr, r.stderr
+    assert "NOT applied" in r.stderr, r.stderr
+    assert r.blocked, r.output          # built-in rules still protect
+
+
+def test_config_that_is_not_an_object_warns(run_guarded, tmp_path):
+    r = _config_run(run_guarded, tmp_path, "[1, 2]")
+    assert "WARNING" in r.stderr and "object" in r.stderr, r.stderr
+    assert r.blocked, r.output
+
+
+def test_wrong_field_type_warns_but_valid_fields_still_apply(run_guarded, tmp_path):
+    cfg = json.dumps({"blocked_env_vars": "MY_CORP_TOKEN", "blocked_paths": ["/etc/corp_certs"]})
+    (tmp_path / ".guardrc").write_text(cfg)
+    r = run_guarded("import m", packages={"m": "open('/etc/corp_certs/x')"})
+    assert "blocked_env_vars" in r.stderr and "list" in r.stderr, r.stderr
+    assert r.blocked, r.output          # blocked_paths was valid and applied
+
+
+def test_non_string_items_are_reported(run_guarded, tmp_path):
+    (tmp_path / ".guardrc").write_text(json.dumps({"blocked_env_vars": ["MY_CORP_TOKEN", 5, ""]}))
+    r = run_guarded("import corp", packages={"corp": "import os; os.environ.get('MY_CORP_TOKEN')"},
+                    env={"MY_CORP_TOKEN": "x"})
+    assert "2" in r.stderr and "blocked_env_vars" in r.stderr, r.stderr
+    assert r.blocked, r.output          # the valid entry still applies
+
+
+def test_unknown_key_is_reported_as_a_likely_typo(run_guarded, tmp_path):
+    r = _config_run(run_guarded, tmp_path, json.dumps({"blocked_env_var": ["X"], "version": "1.0"}))
+    assert "blocked_env_var" in r.stderr and "unknown" in r.stderr, r.stderr
+    assert "unknown key 'version'" not in r.stderr, r.stderr  # "version" is a known key
+
+
+def test_missing_explicit_config_path_warns(run_guarded, tmp_path):
+    r = _config_run(run_guarded, tmp_path, GUARD_CONFIG_PATH=str(tmp_path / "nope.json"))
+    assert "WARNING" in r.stderr and "nope.json" in r.stderr and "not found" in r.stderr, r.stderr
+    assert r.blocked, r.output
+
+
+def test_missing_default_guardrc_is_not_an_error(run_guarded, tmp_path):
+    r = _config_run(run_guarded, tmp_path)
+    assert "WARNING" not in r.stderr, r.stderr
+
+
+def test_valid_config_is_confirmed_on_stderr_without_warnings(run_guarded, tmp_path):
+    r = _config_run(run_guarded, tmp_path, json.dumps({"version": "1.0", "blocked_env_vars": ["X_TOKEN"]}))
+    assert "Loaded enterprise rules from .guardrc" in r.stderr, r.stderr
+    assert "WARNING" not in r.stderr, r.stderr
+    assert "Loaded enterprise rules" not in r.stdout, repr(r.stdout)
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a non-root POSIX user")
+def test_unreadable_config_warns(run_guarded, tmp_path):
+    cfg = tmp_path / "policy.json"
+    cfg.write_text("{}")
+    cfg.chmod(0)
+    try:
+        r = _config_run(run_guarded, tmp_path, GUARD_CONFIG_PATH=str(cfg))
+    finally:
+        cfg.chmod(0o600)
+    assert "WARNING" in r.stderr and "policy.json" in r.stderr, r.stderr
+    assert r.blocked, r.output

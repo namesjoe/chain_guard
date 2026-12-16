@@ -46,26 +46,65 @@ def _write(text):
 def _log(message):
     _write(message + "\n")
 
+def _warn(message):
+    _log(f"⚠️  [Supply-Chain-Guard] WARNING: {message}")
+
 def _load_enterprise_config():
-    """Loads custom rules from .guardrc or guard_config.json if present."""
+    """Loads custom rules from .guardrc (or the file GUARD_CONFIG_PATH points to).
+
+    A problem in the config is reported loudly, never silently ignored: the user
+    would believe rules apply that do not. The guard still installs, with the
+    built-in rules plus every part of the config that was valid."""
     env_path = os.environ.get("GUARD_CONFIG_PATH")
-    config_path = Path(env_path) if env_path else Path.cwd() / ".guardrc"
+    if env_path:
+        config_path = Path(env_path)
+    else:
+        try:
+            config_path = Path.cwd() / ".guardrc"
+        except OSError:  # the working directory was deleted
+            return
 
     if not config_path.is_file():
+        if env_path:
+            _warn(f"config file {config_path} (GUARD_CONFIG_PATH) not found; "
+                  "custom rules NOT applied, built-in rules only")
         return
 
     try:
         with open(config_path, "r", encoding="utf-8") as f:
             data = json.load(f)
-            if "blocked_env_vars" in data and isinstance(data["blocked_env_vars"], list):
-                DANGEROUS_ENV_VARS.update(data["blocked_env_vars"])
-            if "blocked_paths" in data and isinstance(data["blocked_paths"], list):
-                DANGEROUS_PATHS.update(data["blocked_paths"])
-            if "allowed_packages" in data and isinstance(data["allowed_packages"], list):
-                ALLOWED_PACKAGES.update(str(n).strip() for n in data["allowed_packages"] if str(n).strip())
-        _log(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
-    except Exception:
-        pass
+    except (OSError, ValueError) as e:  # unreadable, not UTF-8, or invalid JSON
+        _warn(f"cannot read {config_path}: {e}; custom rules NOT applied, built-in rules only")
+        return
+    if not isinstance(data, dict):
+        _warn(f"{config_path}: the top level must be a JSON object, got "
+              f"{type(data).__name__}; custom rules NOT applied, built-in rules only")
+        return
+
+    targets = {
+        "blocked_env_vars": DANGEROUS_ENV_VARS,
+        "blocked_paths": DANGEROUS_PATHS,
+        "allowed_packages": ALLOWED_PACKAGES,
+    }
+    for key, value in data.items():
+        if key == "version":
+            continue
+        target = targets.get(key)
+        if target is None:
+            _warn(f"{config_path.name}: unknown key {key!r} ignored (likely a typo; "
+                  f"known keys: version, {', '.join(targets)})")
+            continue
+        if not isinstance(value, list):
+            _warn(f'{config_path.name}: "{key}" must be a list of strings, got '
+                  f"{type(value).__name__}; this entry was ignored")
+            continue
+        items = [v.strip() for v in value if isinstance(v, str) and v.strip()]
+        if len(items) != len(value):
+            _warn(f'{config_path.name}: {len(value) - len(items)} entr'
+                  f'{"y" if len(value) - len(items) == 1 else "ies"} in "{key}" '
+                  "ignored (only non-empty strings are allowed)")
+        target.update(items)
+    _log(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
 
 _load_enterprise_config()
 ALLOWED_PACKAGES.update(n.strip() for n in os.environ.get("CHAIN_GUARD_ALLOW", "").split(",") if n.strip())
