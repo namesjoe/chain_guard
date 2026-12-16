@@ -114,6 +114,21 @@ def _is_dns_name(host):
 	return False
 
 
+def _purge_modules(names):
+	"""Remove the named modules and everything below them from sys.modules, and
+	detach each from its parent package so it cannot be reached as an attribute."""
+	for name in names:
+		for mod_name in [m for m in sys.modules if m == name or m.startswith(name + ".")]:
+			module = sys.modules.pop(mod_name, None)
+			parent_name, _, child = mod_name.rpartition(".")
+			parent = sys.modules.get(parent_name) if parent_name else None
+			if parent is not None and getattr(parent, child, None) is module:
+				try:
+					delattr(parent, child)
+				except AttributeError:
+					pass
+
+
 def _other_live_threads():
 	"""Idents of the threads alive right now, except the calling one."""
 	return frozenset(t.ident for t in threading.enumerate()) - {threading.get_ident()}
@@ -149,8 +164,7 @@ class _GuardedEnviron(MutableMapping):
 			return False
 
 	def _record(self, what):
-		if what not in self._hook.detected_in_chain:  # one line per distinct finding
-			self._hook.detected_in_chain.append(what)
+		self._hook.note(what)
 
 	def __getitem__(self, key):
 		if self._is_hidden(key):
@@ -218,6 +232,8 @@ class SafeLoader:
 			self.hook.top_level_module = self.fullname
 			self.hook.exempt_threads = _other_live_threads()
 			self.hook.detected_in_chain = []
+			self.hook.culprits = []
+			self.hook.loaded_in_window = set()
 			sys.__stdout__.write(f"🔍 Checking: {self.fullname}")
 			sys.__stdout__.flush()
 
@@ -234,6 +250,8 @@ class SafeLoader:
 				os.environb = _GuardedEnviron(original_environb, self.hook)
 			if original_native is not None:
 				native_mod.environ = _GuardedEnviron(original_native, self.hook)
+
+		self.hook.loaded_in_window.add(self.fullname)
 
 		try:
 			# Делегируем реальную загрузку модулю Python
@@ -253,6 +271,7 @@ class SafeLoader:
 				# Если поймали малварь — выбрасываем исключение
 				if self.hook.detected_in_chain:
 					msg = " + ".join(self.hook.detected_in_chain)
+					self.hook.quarantine(self.fullname, msg)
 					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}")
 				else:
 					sys.__stdout__.write(f"   ✅ Safe\n")
@@ -265,11 +284,47 @@ class SafeImportHook:
 		self.top_level_module = None
 		self.exempt_threads = frozenset()
 		self.detected_in_chain = []
+		self.culprits = []     # modules whose code triggered a finding in the current window
+		self.loaded_in_window = set()  # modules that started executing in the current window
+		self.quarantined = {}  # name -> reason; refused for the rest of the process
+
+	def _culprit_module(self):
+		"""The module of this import window whose code is running right now: the
+		innermost stack frame that belongs to a module first executed inside the
+		window. A library that was loaded (and checked) earlier is only a tool the
+		chain called, so it is never blamed. Falls back to the module being imported."""
+		frame = sys._getframe(1)
+		while frame is not None:
+			name = frame.f_globals.get("__name__")
+			if name in self.loaded_in_window:
+				return name
+			frame = frame.f_back
+		return self.top_level_module
+
+	def note(self, finding):
+		"""Record a finding once, naming the module that caused it when that is not
+		the module being imported (a dependency, or a thread's target)."""
+		culprit = self._culprit_module()
+		if culprit not in self.culprits:
+			self.culprits.append(culprit)
+		if culprit != self.top_level_module:
+			finding += f" (in {culprit})"
+		if finding not in self.detected_in_chain:
+			self.detected_in_chain.append(finding)
+
+	def quarantine(self, blocked_import, summary):
+		"""Roll back a blocked import: drop the culprits and the blocked module from
+		sys.modules and refuse to import them again in this process. Harmless
+		dependencies pulled in on the way stay loaded (re-importing, e.g., a C
+		extension is unsafe)."""
+		names = set(self.culprits) | {blocked_import}
+		for name in names:
+			self.quarantined[name] = f"the import of {blocked_import} was blocked ({summary})"
+		_purge_modules(names)
 
 	def _block(self, finding, message):
 		"""Record the finding once and refuse the operation."""
-		if finding not in self.detected_in_chain:
-			self.detected_in_chain.append(finding)
+		self.note(finding)
 		raise PermissionError(message)
 
 	def audit_hook(self, event, args):
@@ -328,6 +383,9 @@ class SafeImportHook:
 		# package called `_x`, `pipx...` or `setuptools_x` skip the guard entirely.
 		if fullname.partition('.')[0] in _EXEMPT_TOP_LEVEL:
 			return None
+		for name, reason in self.quarantined.items():
+			if fullname == name or fullname.startswith(name + "."):
+				raise ImportError(f"⛔ {fullname} blocked earlier: {reason}")
 
 		spec = None
 		# Проходим по всем остальным хукам и ищем спецификацию

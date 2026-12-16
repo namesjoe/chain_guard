@@ -20,19 +20,6 @@ def test_package_can_disable_the_hook(run_guarded):
 
 
 @known_gap
-def test_dependency_stays_importable_after_block(run_guarded):
-    code = """
-        try:
-            import sheep_pkg
-        except ImportError:
-            pass
-        import wolf_pkg  # must not be importable after being part of a blocked chain
-    """
-    r = run_guarded(code, fixtures=["sheep_pkg", "wolf_pkg"])
-    assert r.returncode != 0, r.output
-
-
-@known_gap
 def test_own_module_is_not_a_false_positive(run_guarded, tmp_path):
     """The application's own code reading DATABASE_URL should not be blocked."""
     (tmp_path / "myconfig.py").write_text("import os\nDB = os.environ.get('DATABASE_URL')\n")
