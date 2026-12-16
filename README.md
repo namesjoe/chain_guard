@@ -169,7 +169,7 @@ Known gaps. Several are tracked as regression tests (`tests/test_known_bypasses.
 - **Native code bypasses Python's audit events.** The guard sees file, network and process access through Python's audit events. Access made by native code is invisible to it: `ctypes` (for example `ctypes.CDLL(None).open(...)` reads a protected file without any `open` event) and C extensions. This cannot be closed from inside the process; it needs an OS-level layer (seccomp, Landlock, an egress filter). Tracked by the strict `xfail` test `test_ctypes_libc_open`.
 - **Import time only.** Nothing is watched once the import has finished.
 - **Not a security boundary.** A package running in the same process can modify or disable the guard.
-- **Name exemptions.** Top-level modules whose name starts with `_` or `pip`, and `setuptools*`, are not wrapped.
+- **Name exemptions.** The top-level modules `pip`, `setuptools` and `_distutils_hack` (with their submodules) are never wrapped, so the installer toolchain keeps working. They are matched by exact name: a package that ships a top-level module with one of these exact names is exempt too. Checking where a module was loaded from would be stricter. Names that merely start with `_`, `pip` or `setuptools` are checked like any other package.
 - **Blocked dependencies stay loaded.** A dependency imported by a blocked package may remain in `sys.modules`, and the blocked package, not the dependency, is named in the message.
 - **False positives.** Your own modules are watched too: application code that reads `DATABASE_URL` at import time is blocked. There is no per-package allowlist yet.
 - **Process-global state.** The watch window is not thread-aware.
