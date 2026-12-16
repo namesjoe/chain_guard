@@ -93,7 +93,8 @@ The guard works with built-in defaults. To add your own rules, put a `.guardrc` 
 {
   "version": "1.0",
   "blocked_env_vars": ["INTERNAL_CORP_TOKEN", "CUSTOM_DB_PASS"],
-  "blocked_paths": ["/etc/internal_certs"]
+  "blocked_paths": ["/etc/internal_certs"],
+  "allowed_packages": ["myproject_settings"]
 }
 ```
 
@@ -107,6 +108,33 @@ Notes:
 - `blocked_paths` entries are matched as **substrings** of the path (after `~` expansion), so `/.github` also matches `/repo/.github/workflows`.
 - A missing or unreadable config file is ignored.
 - Set `CHAIN_GUARD_BYPASS=1` to disable the guard completely, for example for build tools like `twine`. This turns off all protection for that process.
+
+### Allowing a trusted package
+
+When the guard blocks a package you trust (typically your own module that reads `DATABASE_URL`, or an internal library), allow that one package instead of turning the guard off. Either way, the setting is read when the guard starts, so set it **before** starting Python:
+
+```bash
+export CHAIN_GUARD_ALLOW=myproject_settings,internal_lib     # comma-separated import names
+```
+
+or in `.guardrc`: `"allowed_packages": ["myproject_settings", "internal_lib"]`.
+
+- An allowed package is **not wrapped and not restricted**: it sees the real environment variables, files and network. Only allow code you trust.
+- `pkg` also allows `pkg.sub`. The allowed package's **own dependencies are still checked**.
+- The allowance also holds when the module is imported by a watched package (for example a framework importing your settings module). The package that does the importing is not excused for what it does itself.
+- The block message names the package that caused it and shows exactly this setting, for example:
+
+```text
+⛔ sheep_pkg blocked!
+   read env GITHUB_TOKEN (in wolf_pkg)
+   To allow wolf_pkg (only if you trust it), either:
+     - set CHAIN_GUARD_ALLOW=wolf_pkg before starting Python, or
+     - add "allowed_packages": ["wolf_pkg"] to .guardrc.
+   An allowed package is not monitored; its own dependencies still are.
+   Restarting without changing this blocks it again.
+```
+
+- After a block, the culprit and the blocked import are refused for the rest of the process (`blocked earlier`), because their code must not run again unchecked. Restarting alone does not help: the same package is blocked again until it is allowed.
 
 ## What happens on detection
 
