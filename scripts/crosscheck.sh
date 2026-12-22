@@ -21,7 +21,8 @@ git worktree add -q --detach "$TMP/wt" HEAD || { fail "worktree"; }
 if [ "$QUICK" = quick ]; then VERSIONS="current"; fi
 for v in $VERSIONS; do
   if [ "$v" = current ]; then
-    (cd "$TMP/wt" && python3 -m pytest -q -p no:cacheprovider) || fail "pytest current python"
+    (cd "$TMP/wt" && uv run $UVFLAGS --no-project --with pytest \
+        python -m pytest -q -p no:cacheprovider) || fail "pytest current python"
   else
     (cd "$TMP/wt" && uv run $UVFLAGS --no-project --python "$v" --with pytest \
         python -m pytest -q -p no:cacheprovider) || fail "pytest py$v"
