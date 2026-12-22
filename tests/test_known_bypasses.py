@@ -1,4 +1,4 @@
-"""Known gaps (see STATUS.md, section 2). Each test states the DESIRED behavior
+"""Known gaps (see README, "Limitations"). Each test states the DESIRED behavior
 (the package must be blocked) and is xfail(strict) while the gap is open.
 When a gap gets fixed the test XPASSes, strict mode fails the run, and the
 marker must be removed: that is the progress indicator."""

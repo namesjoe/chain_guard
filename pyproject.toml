@@ -42,3 +42,12 @@ exclude = ["test_packages*", "tests*"]
 [project.urls]
 "Homepage" = "https://github.com/namesjoe/chain_guard"
 "Bug Tracker" = "https://github.com/namesjoe/chain_guard/issues"
+
+[tool.ruff]
+target-version = "py39"
+extend-exclude = ["test_packages", "venv", ".venv-test", "dist", "build"]
+
+[tool.ruff.lint]
+# Deliberately small: real errors only (syntax, undefined names, unused imports).
+# __init__.py mixes tabs and spaces, so style rules (E1xx, W1xx) are not enabled.
+select = ["E9", "F"]
