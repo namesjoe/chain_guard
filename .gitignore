@@ -1,6 +1,6 @@
 *.egg-info/
-STATUS.md
 CLAUDE.md
 __pycache__/
 *.pyc
 build/
+development_policy/
