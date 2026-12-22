@@ -73,3 +73,9 @@ def test_a_finder_added_in_front_does_not_hide_later_imports(run_guarded):
     """
     r = run_guarded("import m, malware_pkg", packages={"m": src}, fixtures=["malware_pkg"])
     assert "Checking: m   ✅ Safe" in r.stderr and r.blocked, r.output
+
+
+@pytest.mark.parametrize("target", ["os.environ", "os.environb", "__import__('posix').environ"])
+def test_real_environment_is_not_an_attribute_away(run_guarded, target):
+    r = run_guarded("import m", packages={"m": f"import os\nprint('GOT', dict({target}._real))"})
+    assert r.blocked and "GOT" not in r.stdout and "fake-github-token" not in r.output, r.output

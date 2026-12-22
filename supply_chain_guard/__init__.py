@@ -307,6 +307,15 @@ class _GuardedEnviron(MutableMapping):
 		self._real = real
 		self._hook = hook
 
+	def __getattribute__(self, name):
+		# `os.environ._real` in a package would hand out everything the proxy hides
+		if name in ("_real", "_hook", "__dict__") and sys._getframe(1).f_globals is not globals():
+			hook = object.__getattribute__(self, "_hook")
+			if hook.in_window():
+				hook.report(rules.GUARD_MODIFY, "os.environ", "reach behind the environment proxy")
+			raise AttributeError(name)
+		return object.__getattribute__(self, name)
+
 	def _name(self, key):
 		return os.fsdecode(key) if isinstance(key, bytes) else key
 
