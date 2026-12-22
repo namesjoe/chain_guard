@@ -559,9 +559,10 @@ class SafeImportHook:
 							f"ChainGuard: DNS lookup blocked: {name}")
 
 		elif event in _CONFIG_TOUCH_EVENTS:
-			# remove/truncate act on args[0]; rename on both ends; symlink/link create args[1]
-			candidates = args[1:2] if event in ("os.symlink", "os.link") else (
-				args[:2] if event == "os.rename" else args[:1])
+			# remove/truncate act on args[0]; rename and link on both ends (a hard link
+			# to a guard file is a second name to write through); symlink creates args[1]
+			candidates = args[1:2] if event == "os.symlink" else (
+				args[:2] if event in ("os.rename", "os.link") else args[:1])
 			for path in candidates:
 				if _is_guard_file(path):
 					self._check(rules.GUARD_FILE, os.fsdecode(path), f"modify guard file {os.fsdecode(path)}",

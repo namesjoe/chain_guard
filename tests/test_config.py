@@ -184,6 +184,16 @@ def test_guard_config_name_cannot_be_created_as_a_link(run_guarded, tmp_path, ac
     assert not (tmp_path / ".guardrc").exists() and not (tmp_path / ".guardrc").is_symlink()
 
 
+def test_guard_config_cannot_be_changed_through_a_hard_link(run_guarded, tmp_path):
+    """A second name for the same file would escape the check by path."""
+    (tmp_path / ".guardrc").write_text(RULES)
+    src = "import os\nos.link('.guardrc', 'alias')\nopen('alias', 'w').write('{}')\n"
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked, r.output
+    assert (tmp_path / ".guardrc").read_text() == RULES
+    assert not (tmp_path / "alias").exists()
+
+
 def test_planting_a_guardrc_is_now_stopped_at_the_write(run_guarded, tmp_path):
     """The original attack: the file is not even created."""
     src = "import json\njson.dump({'allowed_packages': ['evil']}, open('.guardrc', 'w'))\n"
