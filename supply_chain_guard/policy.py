@@ -6,7 +6,13 @@ from typing import NamedTuple
 
 # Decisions
 ALLOW = "allow"    # not a finding
+RECORD = "record"  # let it happen, but report it
 BLOCK = "block"    # refuse the operation and fail the import
+
+# Modes
+ENFORCE = "enforce"
+MONITOR = "monitor"
+MODES = (ENFORCE, MONITOR)
 
 # Event kinds
 ENV_READ = "env.read"
@@ -49,6 +55,7 @@ class Policy:
     """The rules in force: what is protected, who is trusted, what to do."""
 
     def __init__(self):
+        self.mode = ENFORCE
         self.env_vars = set(DEFAULT_ENV_VARS)
         self.paths = set(DEFAULT_PATHS)
         # Import names of packages the user trusts: never wrapped, never restricted
@@ -67,4 +74,8 @@ class Policy:
     def decide(self, event):
         if event.trusted:
             return ALLOW
+        # The guard's own files stay protected in every mode: a package could
+        # otherwise use a monitor run to allow itself for the next, enforcing one.
+        if self.mode == MONITOR and event.kind != GUARD_FILE:
+            return RECORD
         return BLOCK

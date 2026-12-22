@@ -34,6 +34,20 @@ def _log(message):
 def _warn(message):
     _log(f"⚠️  [Supply-Chain-Guard] WARNING: {message}")
 
+def _set_mode(value, source):
+    """An unknown mode falls back to the strict one, loudly."""
+    if value in rules.MODES:
+        POLICY.mode = value
+    else:
+        POLICY.mode = rules.ENFORCE
+        _warn(f"{source}: unknown mode {value!r} (known: {', '.join(rules.MODES)}); using enforce")
+
+# Settings that can weaken the guard, and where else they can be set.
+_TRUSTED_ONLY = {
+    "allowed_packages": "Allow packages with CHAIN_GUARD_ALLOW",
+    "mode": "Set it with CHAIN_GUARD_MODE",
+}
+
 def _load_enterprise_config():
     """Loads custom rules from .guardrc (or the file GUARD_CONFIG_PATH points to).
 
@@ -75,17 +89,21 @@ def _load_enterprise_config():
     for key, value in data.items():
         if key == "version":
             continue
-        if key == "allowed_packages" and not env_path:
+        if key in _TRUSTED_ONLY and not env_path:
             # ./.guardrc is writable by any code that runs in this directory, a
-            # package included: it must not be able to allow itself on the next run.
-            _warn(f'{config_path.name}: "allowed_packages" is ignored in a .guardrc found in the '
-                  "working directory (a package could have written it). Allow packages with "
-                  "CHAIN_GUARD_ALLOW or in a file that GUARD_CONFIG_PATH points to.")
+            # package included: it must not be able to allow itself (or switch
+            # blocking off) on the next run.
+            _warn(f'{config_path.name}: "{key}" is ignored in a .guardrc found in the '
+                  f"working directory (a package could have written it). {_TRUSTED_ONLY[key]} "
+                  "or in a file that GUARD_CONFIG_PATH points to.")
+            continue
+        if key == "mode":
+            _set_mode(value, config_path.name)
             continue
         target = targets.get(key)
         if target is None:
             _warn(f"{config_path.name}: unknown key {key!r} ignored (likely a typo; "
-                  f"known keys: version, {', '.join(targets)})")
+                  f"known keys: version, mode, {', '.join(targets)})")
             continue
         if not isinstance(value, list):
             _warn(f'{config_path.name}: "{key}" must be a list of strings, got '
@@ -100,6 +118,8 @@ def _load_enterprise_config():
     _log(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
 
 _load_enterprise_config()
+if os.environ.get("CHAIN_GUARD_MODE"):
+    _set_mode(os.environ["CHAIN_GUARD_MODE"].strip().lower(), "CHAIN_GUARD_MODE")
 POLICY.allowed_packages.update(n.strip() for n in os.environ.get("CHAIN_GUARD_ALLOW", "").split(",") if n.strip())
 
 
@@ -332,6 +352,8 @@ class SafeLoader:
 			self.hook.exempt_threads = _other_live_threads()
 			self.hook.detected_in_chain = []
 			self.hook.culprits = []
+			self.hook.recorded = []
+			self.hook.dumped = set()
 			self.hook.loaded_in_window = set()
 			_write(f"🔍 Checking: {self.fullname}")
 
@@ -373,6 +395,9 @@ class SafeLoader:
 					self.hook.quarantine(self.fullname, msg)
 					_write("   ⛔ blocked\n")
 					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}\n   {hint}")
+				elif self.hook.recorded:
+					_write(f"   👁 {len(self.hook.recorded)} finding(s), not blocked (monitor mode)\n"
+						   + "".join(f"   - {f}\n" for f in self.hook.recorded))
 				else:
 					_write("   ✅ Safe\n")
 
@@ -382,8 +407,10 @@ class SafeImportHook:
 		self.exec_depth = 0
 		self.top_level_module = None
 		self.exempt_threads = frozenset()
-		self.detected_in_chain = []
-		self.culprits = []     # modules whose code triggered a finding in the current window
+		self.detected_in_chain = []  # findings the policy blocked in the current window
+		self.culprits = []     # modules whose code triggered a blocked finding
+		self.recorded = []     # findings the policy only recorded (monitor mode)
+		self.dumped = set()    # (culprit, variable) already reported as part of a dump
 		self.loaded_in_window = set()  # modules that started executing in the current window
 		self.quarantined = {}  # name -> reason; refused for the rest of the process
 
@@ -429,18 +456,25 @@ class SafeImportHook:
 		action = POLICY.decide(event)
 		if action == rules.ALLOW:
 			return False
-		self._note(event, finding)
+		if action == rules.RECORD:
+			# A dump that is let through reads every variable one by one: one finding.
+			if kind == rules.ENV_DUMP:
+				self.dumped.update((event.culprit, name) for name in target.split(", "))
+			elif kind == rules.ENV_READ and (event.culprit, target) in self.dumped:
+				return False
+		self._note(event, finding, action)
 		return action == rules.BLOCK
 
-	def _note(self, event, finding):
+	def _note(self, event, finding, action):
 		"""Record a finding once, naming the module that caused it when that is not
 		the module being imported (a dependency, or a thread's target)."""
-		if event.culprit not in self.culprits:
+		if action == rules.BLOCK and event.culprit not in self.culprits:
 			self.culprits.append(event.culprit)
 		if event.culprit != self.top_level_module:
 			finding += f" (in {event.culprit})"
-		if finding not in self.detected_in_chain:
-			self.detected_in_chain.append(finding)
+		findings = self.detected_in_chain if action == rules.BLOCK else self.recorded
+		if finding not in findings:
+			findings.append(finding)
 
 	def quarantine(self, blocked_import, summary):
 		"""Roll back a blocked import: drop the culprits and the blocked module from
@@ -575,7 +609,9 @@ def install():
 	if not any(isinstance(h, SafeImportHook) for h in sys.meta_path):
 		sys.meta_path.insert(0, hook)
 		sys.addaudithook(hook.audit_hook)
-		_log("✅ Supply Chain Guard installed")
+		_log("✅ Supply Chain Guard installed" + (
+			" in MONITOR mode: findings are reported, nothing is blocked"
+			if POLICY.mode == rules.MONITOR else ""))
 		_guard_installed = True
 
 

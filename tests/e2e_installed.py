@@ -36,7 +36,8 @@ def run(code, packages):
             (pkgs / name).mkdir(parents=True)
             (pkgs / name / "__init__.py").write_text(textwrap.dedent(source))
         env = {k: v for k, v in os.environ.items()
-               if k not in ("PYTHONPATH", "CHAIN_GUARD_BYPASS", "GUARD_CONFIG_PATH")}
+               if k not in ("PYTHONPATH", "CHAIN_GUARD_BYPASS", "GUARD_CONFIG_PATH",
+                            "CHAIN_GUARD_MODE", "CHAIN_GUARD_LOG")}
         env.update(FAKE)
         env.update(HOME=str(tmp), PYTHONPATH=str(pkgs))
         proc = subprocess.run(

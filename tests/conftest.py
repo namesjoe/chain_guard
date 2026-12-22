@@ -63,7 +63,8 @@ def run_guarded(tmp_path, home):
 
         paths = [str(REPO), str(pkg_dir)] + [str(FIXTURES / f) for f in fixtures] + [str(x) for x in extra_paths]
         full_env = {k: v for k, v in os.environ.items()
-                    if k not in ("CHAIN_GUARD_BYPASS", "GUARD_CONFIG_PATH", "PYTHONPATH")}
+                    if k not in ("CHAIN_GUARD_BYPASS", "GUARD_CONFIG_PATH", "CHAIN_GUARD_MODE",
+                             "CHAIN_GUARD_LOG", "PYTHONPATH")}
         full_env.update(FAKE_ENV)
         full_env.update(HOME=str(home), PYTHONPATH=os.pathsep.join(paths))
         for k, v in (env or {}).items():
