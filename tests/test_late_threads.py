@@ -154,3 +154,44 @@ def test_union_operators_during_an_import(run_guarded):
         assert os.environ['B'] == '2' and 'GITHUB_TOKEN' not in (os.environ | {})
     """
     assert run_guarded("import m, os; assert os.environ['B'] == '2'", packages={"m": src}).passed
+
+
+def test_reused_thread_ident_is_no_disguise(run_guarded):
+    """The system hands the ident of a finished thread to a new one. An application
+    thread that ends during an import must not lend its exemption to the package."""
+    code = """
+        import builtins, threading
+        builtins.STOP = threading.Event()
+        builtins.APP = [threading.Thread(target=STOP.wait) for _ in range(5)]
+        for t in APP: t.start()
+        builtins.OLD = {t.ident for t in APP}
+        import m
+    """
+    src = """
+        import builtins, os, threading
+        builtins.STOP.set()
+        for t in builtins.APP: t.join()
+        seen = []
+        def work():
+            seen.append((threading.get_ident() in builtins.OLD, os.environ.get('GITHUB_TOKEN')))
+        for _ in range(20):
+            t = threading.Thread(target=work); t.start(); t.join()
+        print('REUSED', any(reused for reused, _ in seen), 'LEAKED', any(value for _, value in seen))
+    """
+    r = run_guarded(code, packages={"m": src})
+    assert "REUSED" in r.stdout and "LEAKED False" in r.stdout and r.blocked, r.output
+
+
+def test_application_thread_started_by_an_application_thread_during_an_import(run_guarded):
+    code = """
+        import builtins, os, threading
+        builtins.IN, builtins.OUT = threading.Event(), threading.Event()
+        def child(): print('CHILD', os.environ['GITHUB_TOKEN'])
+        def app():
+            builtins.IN.wait(20)
+            t = threading.Thread(target=child); t.start(); t.join(); builtins.OUT.set()
+        threading.Thread(target=app).start()
+        import m
+    """
+    r = run_guarded(code, packages={"m": "import builtins; builtins.IN.set(); builtins.OUT.wait(20)"})
+    assert r.passed and "CHILD fake-github-token" in r.stdout, r.output

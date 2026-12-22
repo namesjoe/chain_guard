@@ -87,6 +87,7 @@ NATIVE_FUNCTIONS = frozenset({
     'system', 'popen', 'fork', 'vfork', 'posix_spawn', 'posix_spawnp',
     'execl', 'execle', 'execlp', 'execv', 'execve', 'execvp', 'execvpe', 'fexecve',
     'connect', 'send', 'sendto', 'sendmsg',
+    'pthread_create',  # a thread the guard would not know of
     'getaddrinfo', 'gethostbyname', 'gethostbyname2', 'gethostbyname_r',
     'dlsym',  # would look up any of the above unseen
 })

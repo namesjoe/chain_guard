@@ -289,11 +289,6 @@ def _purge_modules(names):
 					pass
 
 
-def _other_live_threads():
-	"""Idents of the threads alive right now, except the calling one."""
-	return frozenset(t.ident for t in threading.enumerate()) - {threading.get_ident()}
-
-
 class _GuardedEnviron(MutableMapping):
 	"""Stand-in for os.environ / os.environb while a third-party package is being
 	imported. Variables the policy protects look absent (the value is never
@@ -321,9 +316,8 @@ class _GuardedEnviron(MutableMapping):
 		return os.fsdecode(key) if isinstance(key, bytes) else key
 
 	def _in_window(self):
-		# Threads that already existed when the import started (the application's
-		# own workers) keep seeing the real environment and are not blamed on the
-		# package. Threads created during the import count as part of it.
+		# The application's own threads keep seeing the real environment and are not
+		# blamed on the package. Threads the package starts count as part of it.
 		return self._hook.watching()
 
 	def _is_watched(self, key):
@@ -493,7 +487,6 @@ class SafeLoader:
 		self.hook.exec_depth += 1
 
 		if is_top_level:
-			self.hook.exempt_threads = _other_live_threads()
 			self.hook.window_thread = threading.get_ident()
 			self.hook.detected_in_chain = ()
 			self.hook.culprits = ()
@@ -520,7 +513,6 @@ class SafeLoader:
 			if is_top_level:
 				self.hook.keep_in_front()
 				self.hook.top_level_module = None
-				self.hook.exempt_threads = frozenset()
 				self.hook.window_thread = None
 				# Откатываем патчи
 				self.hook.release_environ(window_end=True)
@@ -548,7 +540,6 @@ class SafeImportHook:
 		self.log = log         # JsonLog or None
 		self.exec_depth = 0
 		self.top_level_module = None
-		self.exempt_threads = frozenset()
 		# tuples, so that a package cannot clear them
 		self.detected_in_chain = ()  # findings the policy blocked in the current window
 		self.culprits = ()     # modules whose code triggered a blocked finding
@@ -581,8 +572,14 @@ class SafeImportHook:
 			sys.meta_path[:] = [self] + [finder for finder in sys.meta_path if finder is not self]
 
 	def in_window(self):
-		"""True while a package is being imported, for the threads that belong to it."""
-		return self.top_level_module is not None and threading.get_ident() not in self.exempt_threads
+		"""True while a package is being imported, for the importing thread and the
+		threads started by the package. Those are known by their mark, not by ident:
+		the ident of a finished thread is given to a new one."""
+		if self.top_level_module is None:
+			return False
+		mark = getattr(self._thread, "mark", None)
+		return (threading.get_ident() == self.window_thread
+				or (mark is not None and mark.modules is self.loaded_in_window))
 
 	def late_mark(self):
 		"""The mark of a package thread that outlived its import, or None. During the

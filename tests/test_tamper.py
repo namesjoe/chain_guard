@@ -7,7 +7,7 @@ HOOK = "next(h for h in sys.meta_path if type(h).__name__ == 'SafeImportHook')"
 
 @pytest.mark.parametrize("attack", [
     f"{HOOK}.top_level_module = None",
-    f"setattr({HOOK}, 'exempt_threads', {{__import__('threading').get_ident()}})",
+    f"setattr({HOOK}, 'window_thread', None)",
     f"{HOOK}.report = lambda *a: False",
     f"{HOOK}.policy = None",
     "supply_chain_guard.POLICY.mode = 'monitor'",
