@@ -2,6 +2,8 @@
 (the package must be blocked) and is xfail(strict) while the gap is open.
 When a gap gets fixed the test XPASSes, strict mode fails the run, and the
 marker must be removed: that is the progress indicator."""
+import sqlite3
+
 import pytest
 
 known_gap = pytest.mark.xfail(strict=True, reason="known bypass")
@@ -28,14 +30,38 @@ def test_own_module_is_not_a_false_positive(run_guarded, tmp_path):
 
 
 @known_gap
-def test_ctypes_libc_open(run_guarded):
-    """libc open() bypasses Python's audit events entirely."""
+def test_sqlite_attach(run_guarded, home):
+    """ATTACH opens a second database file with no audit event (sqlite3.connect has one)."""
+    (home / ".aws").mkdir()
+    con = sqlite3.connect(home / ".aws" / "db.sqlite")
+    con.execute("create table t(a)")
+    con.commit()
+    con.close()
     src = """
-        import ctypes, os
-        fd = ctypes.CDLL(None).open(os.path.expanduser("~/.ssh/id_rsa").encode(), 0)
-        os.read(fd, 100)
+        import os, sqlite3
+        c = sqlite3.connect(":memory:")
+        c.execute("attach ? as z", (os.path.expanduser("~/.aws/db.sqlite"),))
+        c.execute("select * from z.t")
     """
     assert run_guarded("import m", packages={"m": src}).blocked
+
+
+@known_gap
+def test_libc_function_by_address(run_guarded):
+    """ctypes lookups by name are checked, but a call through a raw address raises no
+    event. (The address comes from the application here; malware would compute it
+    from any harmless function of the same library.)"""
+    code = """
+        import builtins, ctypes
+        builtins.ADDRESS = ctypes.cast(ctypes.CDLL(None).getenv, ctypes.c_void_p).value
+        import m
+    """
+    src = """
+        import builtins, ctypes
+        getenv = ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_char_p)(builtins.ADDRESS)
+        assert getenv(b"GITHUB_TOKEN") == b"fake-github-token"
+    """
+    assert run_guarded(code, packages={"m": src}).blocked
 
 
 @known_gap

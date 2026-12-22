@@ -192,6 +192,8 @@ _SEND_EVENTS = {"socket.sendto", "socket.sendmsg"}
 # Audit events that remove, replace or rename a file.
 _PATH_CHANGE_EVENTS = {"os.remove": "delete", "os.rename": "move", "os.truncate": "truncate",
 					   "os.symlink": "create link", "os.link": "link"}
+# Lookups of a C function (or variable) through ctypes.
+_NATIVE_LOOKUP_EVENTS = {"ctypes.dlsym", "ctypes.dlsym/handle"}
 # Audit events that change the environment child processes inherit.
 _ENV_CHANGE_EVENTS = {"os.putenv", "os.unsetenv"}
 # Forward DNS lookups: the looked-up name itself can carry stolen data out.
@@ -259,6 +261,11 @@ def _address(address):
 	return os.fsdecode(address) if isinstance(address, bytes) else str(address)
 
 
+def _own_hostname():
+	socket = sys.modules.get("socket") or sys.modules.get("_socket")
+	return socket.gethostname() if socket else None
+
+
 def _is_dns_name(host):
 	"""True for a real host name; False for None, "" and IP literals, which do not
 	put any attacker-chosen name on the wire."""
@@ -314,8 +321,7 @@ class _GuardedEnviron(MutableMapping):
 		# Threads that already existed when the import started (the application's
 		# own workers) keep seeing the real environment and are not blamed on the
 		# package. Threads created during the import count as part of it.
-		return (self._hook.top_level_module is not None
-				and threading.get_ident() not in self._hook.exempt_threads)
+		return self._hook.in_window()
 
 	def _is_watched(self, key):
 		if not self._in_window():
@@ -381,6 +387,34 @@ class _GuardedEnviron(MutableMapping):
 
 	def __repr__(self):
 		return repr(dict(self))
+
+
+def _watch_fork_exec(hook):
+	"""_posixsubprocess.fork_exec starts a program and raises no audit event; that is
+	how multiprocessing launches its children. Wrapped once, for good: a module that
+	copies the reference keeps the wrapper, which only acts inside the import window."""
+	try:
+		import _posixsubprocess
+	except ImportError:  # Windows
+		return
+	real = _posixsubprocess.fork_exec
+
+	def fork_exec(*args):
+		# subprocess.Popen raises its own event, with a better description
+		subprocess = sys.modules.get("subprocess")
+		called_by_popen = (sys._getframe(1).f_code is getattr(
+			getattr(subprocess, "Popen", None), "_execute_child", _watch_fork_exec).__code__)
+		if not called_by_popen and hook.in_window():
+			program = args[1][0] if len(args) > 1 and args[1] else "fork_exec"
+			program = os.fsdecode(program) if isinstance(program, bytes) else program
+			hook._check(rules.PROCESS, program, f"process execution ({program})",
+						f"ChainGuard: OS command execution blocked: {program}")
+		return real(*args)
+
+	_posixsubprocess.fork_exec = fork_exec
+	subprocess = sys.modules.get("subprocess")
+	if getattr(subprocess, "_fork_exec", None) is real:  # Python 3.11+
+		subprocess._fork_exec = fork_exec
 
 
 class SafeLoader:
@@ -479,6 +513,10 @@ class SafeImportHook:
 		self.dumped = set()    # (culprit, variable) already reported as part of a dump
 		self.loaded_in_window = set()  # modules that started executing in the current window
 		self.quarantined = {}  # name -> reason; refused for the rest of the process
+
+	def in_window(self):
+		"""True while a package is being imported, for the threads that belong to it."""
+		return self.top_level_module is not None and threading.get_ident() not in self.exempt_threads
 
 	def _culprit_module(self):
 		"""The module of this import window whose code is running right now: the
@@ -600,6 +638,19 @@ class SafeImportHook:
 				self._check(rules.NET_DNS, name, f"DNS lookup of {name}",
 							f"ChainGuard: DNS lookup blocked: {name}")
 
+		elif event == "socket.gethostbyaddr":
+			# Given a name instead of an address, it is a forward lookup of that name.
+			# Asking for this machine's own name (socket.getfqdn()) gives nothing away.
+			if _is_dns_name(args[0]) and args[0] != _own_hostname():
+				self._check(rules.NET_DNS, args[0], f"DNS lookup of {args[0]}",
+							f"ChainGuard: DNS lookup blocked: {args[0]}")
+
+		elif event in _NATIVE_LOOKUP_EVENTS:
+			name = os.fsdecode(args[1]) if isinstance(args[1], bytes) else args[1]
+			if name in rules.NATIVE_FUNCTIONS:
+				self._check(rules.NATIVE, name, f"native function {name} (ctypes)",
+							f"ChainGuard: access to the C function {name} blocked")
+
 		elif event in _ENV_CHANGE_EVENTS:
 			name = os.fsdecode(args[0]) if isinstance(args[0], bytes) else args[0]
 			if name in rules.GUARD_ENV_VARS:
@@ -702,6 +753,7 @@ def install():
 	if not any(isinstance(h, SafeImportHook) for h in sys.meta_path):
 		sys.meta_path.insert(0, hook)
 		sys.addaudithook(hook.audit_hook)
+		_watch_fork_exec(hook)
 		_log("✅ Supply Chain Guard installed" + (
 			" in MONITOR mode: findings are reported, nothing is blocked"
 			if POLICY.mode == rules.MONITOR else ""))

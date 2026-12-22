@@ -27,6 +27,7 @@ FILE_LIST = "file.list"        # listing a protected directory
 FILE_CHANGE = "file.change"    # moving, linking, truncating or deleting a protected path
 GUARD_MODIFY = "guard.modify"  # changing the guard's own files or variables
 PROCESS = "process"
+NATIVE = "native"              # looking up a C function that bypasses the guard
 NET_CONNECT = "net.connect"
 NET_SEND = "net.send"
 NET_DNS = "net.dns"
@@ -72,6 +73,20 @@ DEFAULT_PATHS = frozenset({
 GUARD_ENV_VARS = frozenset({
     'CHAIN_GUARD_BYPASS', 'CHAIN_GUARD_MODE', 'CHAIN_GUARD_LOG',
     'CHAIN_GUARD_ALLOW', 'GUARD_CONFIG_PATH',
+})
+
+# C functions that reach files, processes, the environment or the network without a
+# Python audit event. Looking one up through ctypes is a finding.
+NATIVE_FUNCTIONS = frozenset({
+    'open', 'open64', 'openat', 'openat64', 'fopen', 'fopen64', 'freopen',
+    'link', 'linkat', 'rename', 'renameat', 'unlink', 'opendir', 'syscall',
+    'getenv', 'secure_getenv', 'environ', '__environ', '_NSGetEnviron',
+    'setenv', 'putenv', 'unsetenv',
+    'system', 'popen', 'fork', 'vfork', 'posix_spawn', 'posix_spawnp',
+    'execl', 'execle', 'execlp', 'execv', 'execve', 'execvp', 'execvpe', 'fexecve',
+    'connect', 'send', 'sendto', 'sendmsg',
+    'getaddrinfo', 'gethostbyname', 'gethostbyname2', 'gethostbyname_r',
+    'dlsym',  # would look up any of the above unseen
 })
 
 

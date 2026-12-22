@@ -105,3 +105,81 @@ def test_package_cannot_use_dns_or_udp_through_its_own_thread(run_guarded):
     """
     r = run_guarded("import m", packages={"m": src})
     assert r.blocked, r.output
+
+
+# --- side doors to processes, DNS and libc ---
+
+def test_process_started_without_subprocess(run_guarded):
+    """multiprocessing's own launcher raises no audit event."""
+    src = """
+        import multiprocessing.util as u, os
+        pid = u.spawnv_passfds(b'/bin/echo', [b'echo', b'RAN'], [])
+        os.waitpid(pid, 0)
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked and "RAN" not in r.stdout, r.output
+
+
+def test_subprocess_private_launcher(run_guarded):
+    src = """
+        import _posixsubprocess, subprocess
+        f = getattr(subprocess, '_fork_exec', None) or _posixsubprocess.fork_exec
+        try:
+            f()
+        except TypeError:
+            print('REACHED')
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked and "REACHED" not in r.stdout, r.output
+
+
+def test_application_processes_work_after_the_import(run_guarded):
+    code = """
+        import m, multiprocessing.util as u, os, subprocess, sys
+        subprocess.run([sys.executable, '-c', 'print("ONE")'])
+        os.waitpid(u.spawnv_passfds(b'/bin/echo', [b'echo', b'TWO'], []), 0)
+    """
+    r = run_guarded(code, packages={"m": "import subprocess, multiprocessing.util"})
+    assert r.passed and "ONE" in r.stdout and "TWO" in r.stdout, r.output
+
+
+def test_subprocess_is_one_finding_in_monitor_mode(run_guarded):
+    src = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'print(1)'])"
+    r = run_guarded("import m", packages={"m": src}, env={"CHAIN_GUARD_MODE": "monitor"})
+    assert r.returncode == 0 and r.stderr.count("process execution") == 1, r.output
+
+
+def test_gethostbyaddr_with_a_name_is_a_forward_lookup(run_guarded):
+    src = """
+        import socket
+        try:
+            socket.gethostbyaddr('stolen-data.invalid')
+        except OSError:
+            pass
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked and "stolen-data.invalid" in r.output, r.output
+
+
+@pytest.mark.parametrize("call", [
+    "ctypes.CDLL(None).open(os.path.expanduser('~/.ssh/id_rsa').encode(), 0)",
+    "ctypes.CDLL(None)['getenv'](b'GITHUB_TOKEN')",
+    "ctypes.CDLL(None).system(b'echo RAN')",
+    "ctypes.PyDLL(None).fopen",
+    "ctypes.c_void_p.in_dll(ctypes.CDLL(None), 'environ')",
+    "__import__('_ctypes').dlsym(ctypes.CDLL(None)._handle, 'execve')",
+])
+def test_libc_functions_that_go_around_the_guard(run_guarded, call):
+    r = run_guarded("import m", packages={"m": f"import ctypes, os\nx = {call}\nprint('GOT', x)"})
+    assert r.blocked and "GOT" not in r.stdout and "RAN" not in r.stdout, r.output
+
+
+def test_ordinary_ctypes_use_is_not_a_false_positive(run_guarded):
+    src = """
+        import ctypes
+        libc = ctypes.CDLL(None)
+        assert libc.abs(-3) == 3
+        ctypes.pythonapi.Py_IncRef(ctypes.py_object(libc))
+    """
+    r = run_guarded("import m\nimport ctypes; ctypes.CDLL(None).getenv", packages={"m": src})
+    assert r.passed, r.output
