@@ -177,13 +177,6 @@ def _is_stdlib_origin(origin):
     return False
 
 
-# Top-level modules the guard never wraps: itself and the installer toolchain
-# (pip and its vendored packages, setuptools and its _distutils_hack shim) that
-# must keep working while the guard is active. Matched by exact name, which a
-# package could still imitate by shipping a top-level module of the same name
-# (an origin-based check would be stricter; see STATUS.md).
-_EXEMPT_TOP_LEVEL = {"supply_chain_guard", "pip", "setuptools", "_distutils_hack"}
-
 # Audit events that start another program or process.
 _PROCESS_EVENTS = {"os.system", "subprocess.Popen", "os.exec", "os.posix_spawn",
 				   "os.spawn", "os.fork", "os.forkpty"}
@@ -701,9 +694,7 @@ class SafeImportHook:
 	def find_spec(self, fullname, path=None, target=None):
 		if fullname in sys.builtin_module_names:
 			return None
-		# Exact top-level names only (with their submodules): a prefix test let any
-		# package called `_x`, `pipx...` or `setuptools_x` skip the guard entirely.
-		if fullname.partition('.')[0] in _EXEMPT_TOP_LEVEL:
+		if fullname.partition('.')[0] == __name__:  # the guard itself
 			return None
 		if POLICY.is_allowed_package(fullname):
 			return None
