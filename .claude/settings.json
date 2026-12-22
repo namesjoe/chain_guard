@@ -1,12 +1,29 @@
 {
   "permissions": {
     "deny": [
-      "Bash(git push:*)",
+      "Bash(git push origin main:*)",
+      "Bash(git push origin master:*)",
+      "Bash(git push --all:*)",
+      "Bash(git push --mirror:*)",
+      "Bash(git push --tags:*)",
       "Bash(git tag:*)",
       "Bash(twine upload:*)",
       "Bash(uvx twine upload:*)",
       "Bash(gh release create:*)",
       "Bash(gh pr merge:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/guard_push.py\""
+          }
+        ]
+      }
     ]
   }
 }
