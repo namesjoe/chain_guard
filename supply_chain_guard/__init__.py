@@ -4,8 +4,9 @@ import json
 import ipaddress
 import sysconfig
 import threading
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import unquote
 
 from . import policy as rules
@@ -311,7 +312,7 @@ class _GuardedEnviron(MutableMapping):
 		# `os.environ._real` in a package would hand out everything the proxy hides
 		if name in ("_real", "_hook", "__dict__") and sys._getframe(1).f_globals is not globals():
 			hook = object.__getattribute__(self, "_hook")
-			if hook.in_window():
+			if hook.watching():
 				hook.report(rules.GUARD_MODIFY, "os.environ", "reach behind the environment proxy")
 			raise AttributeError(name)
 		return object.__getattribute__(self, name)
@@ -323,7 +324,7 @@ class _GuardedEnviron(MutableMapping):
 		# Threads that already existed when the import started (the application's
 		# own workers) keep seeing the real environment and are not blamed on the
 		# package. Threads created during the import count as part of it.
-		return self._hook.in_window()
+		return self._hook.watching()
 
 	def _is_watched(self, key):
 		if not self._in_window():
@@ -384,6 +385,16 @@ class _GuardedEnviron(MutableMapping):
 			raise KeyError(key)
 		del self._real[key]
 
+	def __or__(self, other):
+		return dict(self) | dict(other) if isinstance(other, Mapping) else NotImplemented
+
+	def __ror__(self, other):
+		return dict(other) | dict(self) if isinstance(other, Mapping) else NotImplemented
+
+	def __ior__(self, other):
+		self.update(other)
+		return self
+
 	def copy(self):
 		return dict(self)
 
@@ -406,7 +417,7 @@ def _watch_fork_exec(hook):
 		subprocess = sys.modules.get("subprocess")
 		called_by_popen = (sys._getframe(1).f_code is getattr(
 			getattr(subprocess, "Popen", None), "_execute_child", _watch_fork_exec).__code__)
-		if not called_by_popen and hook.in_window():
+		if not called_by_popen and hook.watching():
 			program = args[1][0] if len(args) > 1 and args[1] else "fork_exec"
 			program = os.fsdecode(program) if isinstance(program, bytes) else program
 			hook._check(rules.PROCESS, program, f"process execution ({program})",
@@ -417,6 +428,47 @@ def _watch_fork_exec(hook):
 	subprocess = sys.modules.get("subprocess")
 	if getattr(subprocess, "_fork_exec", None) is real:  # Python 3.11+
 		subprocess._fork_exec = fork_exec
+
+
+def _watch_thread_starts(hook):
+	"""Let every thread a package starts carry a mark, so that it stays restricted
+	after the import. The mark is set inside the new thread: thread idents are reused."""
+	import _thread
+
+	def wrap(real):
+		def start(function, *args, **kwargs):
+			mark = hook.mark_for_new_thread()
+			if mark is None or not callable(function):
+				return real(function, *args, **kwargs)
+
+			def run(*a, **k):
+				hook.thread_begins(mark)
+				try:
+					return function(*a, **k)
+				finally:
+					hook.thread_ends()
+
+			hook.thread_starts()
+			try:
+				return real(run, *args, **kwargs)
+			except BaseException:
+				hook.thread_ends()
+				raise
+		return start
+
+	for name in ("start_new_thread", "start_new", "start_joinable_thread"):  # the last: Python 3.13+
+		real = getattr(_thread, name, None)
+		if real is not None:
+			wrapped = wrap(real)
+			setattr(_thread, name, wrapped)
+			if getattr(threading, "_" + name, None) is real:
+				setattr(threading, "_" + name, wrapped)
+
+
+class _ThreadMark(NamedTuple):
+	package: str   # the import that started the thread
+	culprit: str   # the module that started it
+	modules: set   # all modules of that import
 
 
 class SafeLoader:
@@ -441,29 +493,18 @@ class SafeLoader:
 		self.hook.exec_depth += 1
 
 		if is_top_level:
-			self.hook.top_level_module = self.fullname
 			self.hook.exempt_threads = _other_live_threads()
+			self.hook.window_thread = threading.get_ident()
 			self.hook.detected_in_chain = ()
 			self.hook.culprits = ()
 			self.hook.recorded = ()
 			self.hook.dumped = set()
 			import_error = None
 			self.hook.loaded_in_window = set()
+			self.hook.top_level_module = self.fullname  # the window is open from here on
 			_write(f"🔍 Checking: {self.fullname}")
-
-			# Сохраняем оригиналы для манки-патчинга
-			original_environ = os.environ
-			original_environb = getattr(os, "environb", None)
-			# posix.environ / nt.environ is the raw dict os.environ was built from
-			native_mod = sys.modules.get("posix") or sys.modules.get("nt")
-			original_native = getattr(native_mod, "environ", None)
-
 			# Применяем патчи (файлы ловит аудит-событие `open`, см. audit_hook)
-			os.environ = _GuardedEnviron(original_environ, self.hook)
-			if original_environb is not None:
-				os.environb = _GuardedEnviron(original_environb, self.hook)
-			if original_native is not None:
-				native_mod.environ = _GuardedEnviron(original_native, self.hook)
+			self.hook.guard_environ()
 
 		self.hook.loaded_in_window.add(self.fullname)
 
@@ -477,15 +518,12 @@ class SafeLoader:
 		finally:
 			self.hook.exec_depth -= 1
 			if is_top_level:
-				# Откатываем патчи
-				os.environ = original_environ
-				if original_environb is not None:
-					os.environb = original_environb
-				if original_native is not None:
-					native_mod.environ = original_native
 				self.hook.keep_in_front()
 				self.hook.top_level_module = None
 				self.hook.exempt_threads = frozenset()
+				self.hook.window_thread = None
+				# Откатываем патчи
+				self.hook.release_environ(window_end=True)
 				self.hook.log_import(self.fullname, import_error)
 
 				# Если поймали малварь — выбрасываем исключение
@@ -518,12 +556,18 @@ class SafeImportHook:
 		self.dumped = set()    # (culprit, variable) already reported as part of a dump
 		self.loaded_in_window = set()  # modules that started executing in the current window
 		self.quarantined = {}  # name -> reason; refused for the rest of the process
+		self.window_thread = None      # ident of the importing thread
+		self.package_threads = 0       # marked threads alive, see _watch_thread_starts
+		self.late_reported = frozenset()
+		self._thread = threading.local()
+		self._lock = threading.RLock()
+		self._environ_slots = {}       # (module, attribute) -> (original, proxy) while guarded
 
 	def __setattr__(self, name, value):
 		"""Only the guard's own code may change the hook: `hook.top_level_module = None`
 		in a package would otherwise switch the guard off."""
 		if sys._getframe(1).f_globals is not globals():
-			if self.in_window():
+			if self.watching():
 				self.report(rules.GUARD_MODIFY, f"import hook ({name})", "change the import hook of the guard")
 			raise AttributeError("the import hook of the guard cannot be changed")
 		super().__setattr__(name, value)
@@ -539,6 +583,88 @@ class SafeImportHook:
 	def in_window(self):
 		"""True while a package is being imported, for the threads that belong to it."""
 		return self.top_level_module is not None and threading.get_ident() not in self.exempt_threads
+
+	def late_mark(self):
+		"""The mark of a package thread that outlived its import, or None. During the
+		import itself, and while the thread imports something, the usual rules apply."""
+		mark = getattr(self._thread, "mark", None)
+		if mark is not None and self.top_level_module is not None and (
+				mark.modules is self.loaded_in_window or threading.get_ident() == self.window_thread):
+			return None
+		return mark
+
+	def watching(self):
+		"""True if what the current thread does is a package's doing."""
+		return self.late_mark() is not None or self.in_window()
+
+	def mark_for_new_thread(self):
+		"""The mark for a thread the current code is about to start, or None."""
+		mark = self.late_mark()
+		if mark is not None:
+			return None if self._late_culprit(mark)[1] else mark
+		if self.in_window() and not self.caller_allowed():
+			return _ThreadMark(self.top_level_module, self._culprit_module(), self.loaded_in_window)
+		return None
+
+	def thread_starts(self):
+		with self._lock:
+			self.package_threads += 1
+
+	def thread_begins(self, mark):
+		self._thread.mark = mark
+
+	def thread_ends(self):
+		self._thread.mark = None
+		with self._lock:
+			self.package_threads -= 1
+		self.release_environ()
+
+	def guard_environ(self):
+		"""Put the proxies in place of os.environ, os.environb and the raw dict
+		os.environ was built from (posix.environ / nt.environ)."""
+		native = sys.modules.get("posix") or sys.modules.get("nt")
+		with self._lock:
+			for module, name in ((os, "environ"), (os, "environb"), (native, "environ")):
+				current = getattr(module, name, None)
+				if current is not None and not isinstance(current, _GuardedEnviron):
+					proxy = _GuardedEnviron(current, self)
+					self._environ_slots[module, name] = (current, proxy)
+					setattr(module, name, proxy)
+
+	def release_environ(self, window_end=False):
+		"""Put the originals back, unless a window is open or package threads are alive:
+		they must keep seeing the proxies, which let everybody else through."""
+		with self._lock:
+			if self.top_level_module is not None:
+				return
+			for (module, name), (original, proxy) in list(self._environ_slots.items()):
+				# at the end of a window, whatever the package put there is undone
+				if window_end or getattr(module, name, None) is proxy:
+					setattr(module, name, proxy if self.package_threads else original)
+			if not self.package_threads:
+				self._environ_slots.clear()
+
+	def _late_culprit(self, mark):
+		"""(module, trusted) for what a marked thread is doing. It is trusted if an
+		allowed package does it, or if no module of the package is on the stack but the
+		application's code is: its task runs on a pool the package created."""
+		packages = {name.partition(".")[0] for name in mark.modules}
+		foreign = False
+		frame = sys._getframe(1)
+		while frame is not None:
+			name = frame.f_globals.get("__name__")
+			if isinstance(name, str) and name.partition(".")[0] != __name__:
+				if self.policy.is_allowed_package(name):
+					return name, True
+				if name.partition(".")[0] in packages:
+					return name, False
+				filename = frame.f_code.co_filename
+				# the module must be real: exec() can run code under any __name__
+				if (not filename.startswith("<frozen ") and not _is_stdlib_origin(filename)
+						and getattr(sys.modules.get(name), "__dict__", None) is frame.f_globals):
+					foreign = True
+			frame = frame.f_back
+		return mark.culprit, foreign
 
 	def _culprit_module(self):
 		"""The module of this import window whose code is running right now: the
@@ -569,6 +695,9 @@ class SafeImportHook:
 		return False
 
 	def _event(self, kind, target):
+		mark = self.late_mark()
+		if mark is not None:
+			return rules.Event(kind, str(target), *self._late_culprit(mark), late=True)
 		return rules.Event(kind, str(target), self._culprit_module(), self.caller_allowed())
 
 	def would_refuse(self, kind, target):
@@ -588,8 +717,30 @@ class SafeImportHook:
 				self.dumped.update((event.culprit, name) for name in target.split(", "))
 			elif kind == rules.ENV_READ and (event.culprit, target) in self.dumped:
 				return False
-		self._note(event, finding, action)
+		if event.late:
+			self._note_late(event, finding, action)
+		else:
+			self._note(event, finding, action)
 		return rules.refuses(action)
+
+	def _note_late(self, event, finding, action):
+		"""The import is over and cannot fail any more: tell the user, once."""
+		package = self._thread.mark.package
+		key = (package, event.culprit, finding)
+		with self._lock:
+			if key in self.late_reported:
+				return
+			# bounded: a thread may connect to ever new addresses
+			self.late_reported = (self.late_reported if len(self.late_reported) < 1000 else frozenset()) | {key}
+		if event.kind not in rules.NETWORK_KINDS:  # those are only worth a log line
+			outcome = {rules.BLOCK: "refused", rules.HIDE: "hidden from the package"}.get(action, "not blocked (monitor mode)")
+			_log(f"⛔ [Supply-Chain-Guard] a thread of {event.culprit}, after the import of {package}: {finding}: {outcome}")
+		self._log_finding(package, event, action)
+
+	def _log_finding(self, imported, event, action):
+		if self.log:
+			self.log.write("finding", **{"import": imported}, culprit=event.culprit, kind=event.kind,
+						   target=event.target, action=action, after_import=event.late)
 
 	def _note(self, event, finding, action):
 		"""Record a finding once, naming the module that caused it when that is not
@@ -604,9 +755,7 @@ class SafeImportHook:
 				self.detected_in_chain += (finding,)
 			else:
 				self.recorded += (finding,)
-			if self.log:
-				self.log.write("finding", **{"import": self.top_level_module}, culprit=event.culprit,
-							   kind=event.kind, target=event.target, action=action)
+			self._log_finding(self.top_level_module, event, action)
 
 	def log_import(self, name, error):
 		if self.log:
@@ -632,11 +781,11 @@ class SafeImportHook:
 			raise PermissionError(message)
 
 	def audit_hook(self, event, args):
-		if not self.top_level_module:
+		if self.top_level_module is None and not self.package_threads:  # the common case, fast
 			return
-		# The application's own threads (alive before the import began) are not
-		# restricted; the importing thread and threads it spawned are.
-		if threading.get_ident() in self.exempt_threads:
+		# The application's own threads are not restricted; the importing thread and
+		# the threads the package started are, the latter also after the import.
+		if not self.watching():
 			return
 		if self.log and self.log.busy:  # the guard's own write to its log
 			return
@@ -778,6 +927,7 @@ def install():
 		sys.meta_path.insert(0, hook)
 		sys.addaudithook(hook.audit_hook)
 		_watch_fork_exec(hook)
+		_watch_thread_starts(hook)
 		_log("✅ Supply Chain Guard installed" + (
 			" in MONITOR mode: findings are reported, nothing is blocked"
 			if POLICY.mode == rules.MONITOR else ""))

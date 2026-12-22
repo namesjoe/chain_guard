@@ -31,6 +31,7 @@ NATIVE = "native"              # looking up a C function that bypasses the guard
 NET_CONNECT = "net.connect"
 NET_SEND = "net.send"
 NET_DNS = "net.dns"
+NETWORK_KINDS = frozenset({NET_CONNECT, NET_SEND, NET_DNS})
 
 # The environment of any process, this one included, whatever name it is reached by.
 _PROC_ENVIRON = re.compile(r"/proc/[^/]+(/task/[^/]+)?/environ$")
@@ -50,6 +51,7 @@ class Event(NamedTuple):
     target: str            # variable, path, command, address or host name
     culprit: str           # module whose code did it
     trusted: bool = False  # done by a package the user allowed
+    late: bool = False     # done after the import, by a thread the package started in it
 
 
 DEFAULT_ENV_VARS = frozenset({
@@ -137,6 +139,10 @@ class Policy:
         # The guard's own files and variables stay protected in every mode: a package could
         # otherwise use a monitor run to allow itself for the next, enforcing one.
         if self.mode == MONITOR and event.kind != GUARD_MODIFY:
+            return RECORD
+        # Background threads of ordinary libraries (telemetry, pools) use the network
+        # and nothing else on this list.
+        if event.late and event.kind in NETWORK_KINDS:
             return RECORD
         # Ordinary libraries walk os.environ for their own settings, so walking it is
         # no sign of malice by itself. The protected variables are left out.
