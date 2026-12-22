@@ -20,6 +20,7 @@ PyPI: <https://pypi.org/project/supply-chain-guard/>
 - **Dependency chains and culprit naming.** Imports triggered by the package happen inside the same watched window. The message names the package whose code did it, not just the one you imported. Only modules loaded in that window can be blamed, so a malicious package cannot frame a library that was already loaded.
 - **Blocked imports are rolled back.** The culprit and the blocked import are removed from `sys.modules` and refused for the rest of the process.
 - **Per-package allowlist.** `CHAIN_GUARD_ALLOW` or `allowed_packages` in the file named by `GUARD_CONFIG_PATH`; the block message tells you exactly how.
+- **Monitor mode and a JSON log.** `CHAIN_GUARD_MODE=monitor` reports what packages do without blocking anything; `CHAIN_GUARD_LOG` writes every finding as a JSON line. See [Monitor mode](#monitor-mode-and-the-json-log).
 - **The guard protects its own config.** A package cannot rewrite, delete or plant `.guardrc` (or the `GUARD_CONFIG_PATH` file) while it is imported, and `allowed_packages` is not trusted from a `.guardrc` in the working directory.
 - **Thread-aware.** Threads that were already running before the import (your application's) are not restricted; the importing thread and threads the package starts are.
 - **Quiet on stdout, loud on mistakes.** Status goes to stderr; a broken config is a warning, not silence.
@@ -148,6 +149,34 @@ or in the JSON file that `GUARD_CONFIG_PATH` points to:
 
 - After a block, the culprit and the blocked import are refused for the rest of the process (`blocked earlier`), because their code must not run again unchecked. Restarting alone does not help: the same package is blocked again until it is allowed.
 
+### Monitor mode and the JSON log
+
+To see what your dependencies do before you let the guard block them:
+
+```bash
+export CHAIN_GUARD_MODE=monitor             # default: enforce
+export CHAIN_GUARD_LOG=/path/to/guard.jsonl # optional, works in both modes
+```
+
+or `"mode"` and `"log_file"` in the file that `GUARD_CONFIG_PATH` points to (the environment variables win).
+
+> **Monitor mode does not protect you.** Packages get the real secrets, files, network and processes. Use it only with packages you already run.
+
+- Nothing is blocked or quarantined, with one exception: changing the guard's own files (config and log) is still refused and fails the import.
+- An unknown mode is reported as a warning and treated as `enforce`.
+- Like `allowed_packages`, both settings are ignored with a warning in a `.guardrc` found in the working directory: a package could have written it.
+
+The log gets one JSON object per line. A finding is written before the package goes on, so it survives a package that kills the process:
+
+```json
+{"v": 1, "type": "finding", "time": "2026-12-22T20:48:47+00:00", "pid": 9364, "import": "git", "culprit": "git.cmd", "kind": "process", "target": "git", "action": "record"}
+{"v": 1, "type": "import", "time": "2026-12-22T20:48:47+00:00", "pid": 9364, "import": "git", "error": null, "result": "recorded", "findings": 1}
+```
+
+- `type`: `start` (once per process), `finding`, `import` (when an outermost import ends).
+- `kind`: `env.read`, `env.dump`, `env.write`, `env.delete`, `file.open`, `guard.modify`, `process`, `net.connect`, `net.send`, `net.dns`. `action`: `block` or `record`. `result`: `clean`, `recorded` or `blocked`.
+- Values of variables and contents of files are never logged, but targets are: paths, host names, and the full command line of `os.system`. The file is created readable by its owner only.
+
 ## What happens on detection
 
 If a watched package reads a listed variable or path, runs a process or opens a socket during import, the import fails:
@@ -221,10 +250,10 @@ Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypas
 
 Planned work, in rough priority order:
 
-1. Per-package capability policies (allow only a given variable, path or host per package, not the whole guard) with `monitor` and `enforce` modes.
+1. Per-package capability policies (allow only a given variable, path or host per package, not the whole guard).
 2. An OS-level export of the rules (seccomp/Landlock/egress filter) for native code.
 3. A pre-install scanner for sdist/wheel artifacts that does not execute code: build-hook analysis, binary and high-entropy files, and a comparison of release artifacts with the source repository tag.
-4. Structured (JSON) events and a benchmark on malicious-package datasets and popular clean packages.
+4. A benchmark on malicious-package datasets and popular clean packages.
 
 ## Development
 
