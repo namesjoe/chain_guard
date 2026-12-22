@@ -22,7 +22,7 @@ PyPI: <https://pypi.org/project/supply-chain-guard/>
 - **Per-package allowlist.** `CHAIN_GUARD_ALLOW` or `allowed_packages` in the file named by `GUARD_CONFIG_PATH`; the block message tells you exactly how.
 - **Monitor mode and a JSON log.** `CHAIN_GUARD_MODE=monitor` reports what packages do without blocking anything; `CHAIN_GUARD_LOG` writes every finding as a JSON line. See [Monitor mode](#monitor-mode-and-the-json-log).
 - **The guard protects its own config.** A package cannot rewrite, delete or plant `.guardrc` (or the `GUARD_CONFIG_PATH` file) while it is imported, and `allowed_packages` is not trusted from a `.guardrc` in the working directory. It cannot set or delete the `CHAIN_GUARD_*` and `GUARD_CONFIG_PATH` variables either, so child processes keep their protection.
-- **Thread-aware.** Threads that were already running before the import (your application's) are not restricted; the importing thread and threads the package starts are.
+- **Thread-aware.** Your application's threads are not restricted; the importing thread and the threads the package starts are. Threads a package leaves running stay restricted **after** the import: they cannot reach protected variables, protected files, processes or the guard itself. Their network use is allowed and only written to the JSON log.
 - **Quiet on stdout, loud on mistakes.** Status goes to stderr; a broken config is a warning, not silence.
 - **Configurable** (`.guardrc`, `GUARD_CONFIG_PATH`) and **dependency-free**.
 
@@ -169,12 +169,12 @@ or `"mode"` and `"log_file"` in the file that `GUARD_CONFIG_PATH` points to (the
 The log gets one JSON object per line. A finding is written before the package goes on, so it survives a package that kills the process:
 
 ```json
-{"v": 1, "type": "finding", "time": "2026-12-22T20:48:47+00:00", "pid": 9364, "import": "git", "culprit": "git.cmd", "kind": "process", "target": "git", "action": "record"}
+{"v": 1, "type": "finding", "time": "2026-12-22T20:48:47+00:00", "pid": 9364, "import": "git", "culprit": "git.cmd", "kind": "process", "target": "git", "action": "record", "after_import": false}
 {"v": 1, "type": "import", "time": "2026-12-22T20:48:47+00:00", "pid": 9364, "import": "git", "error": null, "result": "recorded", "findings": 1}
 ```
 
 - `type`: `start` (once per process), `finding`, `import` (when an outermost import ends).
-- `kind`: `env.read`, `env.dump`, `env.write`, `env.delete`, `file.open`, `file.list`, `file.change`, `guard.modify`, `process`, `native` (a C function through `ctypes`), `net.connect`, `net.send`, `net.dns`. `action`: `block`, `hide` (an environment dump without the protected variables) or `record`. `result`: `clean`, `recorded` (findings, but the import went on) or `blocked`.
+- `kind`: `env.read`, `env.dump`, `env.write`, `env.delete`, `file.open`, `file.list`, `file.change`, `guard.modify`, `process`, `native` (a C function through `ctypes`), `net.connect`, `net.send`, `net.dns`. `action`: `block`, `hide` (an environment dump without the protected variables) or `record`. `after_import` is true for a finding in a thread the package left running. `result`: `clean`, `recorded` (findings, but the import went on) or `blocked`.
 - Values of variables and contents of files are never logged, but targets are: paths, host names, and the full command line of `os.system`. The file is created readable by its owner only.
 
 ## What happens on detection
@@ -206,7 +206,7 @@ graph TD
 
 1. `SafeImportHook` is inserted at the front of `sys.meta_path`. For every module that is not part of the standard library (and not allowed) it wraps the loader in a `SafeLoader`. Modules blocked earlier are refused.
 2. When the outermost third-party import starts, `SafeLoader` opens a window: it swaps `os.environ`, `os.environb` and `posix.environ` for a proxy that hides protected variables and records attempts. Nested imports run inside the same window.
-3. A PEP 578 audit hook (`sys.addaudithook`) handles `open` (protected paths, and writes to the guard's config), socket connect/send, DNS, process and file-removal events for the importing thread and threads started during the import. Because the `open` event fires before the file is opened, the content never reaches the package.
+3. A PEP 578 audit hook (`sys.addaudithook`) handles `open` (protected paths, and writes to the guard's config), socket connect/send, DNS, process and file-removal events for the importing thread and the threads the package starts, the latter for as long as they run. Because the `open` event fires before the file is opened, the content never reaches the package.
 4. When the import finishes the proxy is removed. If anything was recorded, the culprit (found from the call stack, restricted to modules loaded in this window) and the blocked import are purged from `sys.modules`, quarantined, and `ImportError` is raised.
 
 Standard-library modules are recognized by their location (the interpreter's stdlib directory from `sysconfig`), so packages in `site-packages` or Debian/Ubuntu `dist-packages` are watched the same way.
@@ -226,7 +226,7 @@ Standard-library modules are recognized by their location (the interpreter's std
 - Targeted attackers who know about this tool.
 - Anything that runs before the guard is imported, including other `.pth` files and `sitecustomize`.
 - Native code (C extensions; `ctypes` beyond a check of function names).
-- Behavior after the import has finished (functions called later, `atexit` handlers, the application's own threads, and threads the package started that act once the import is over).
+- Behavior after the import has finished (functions the application calls later, `atexit` handlers, timers and callbacks that run on the application's own threads). Threads the package started during the import are the exception: they stay restricted, except for the network.
 - The installation and build stage (`setup.py`, build backends, wheels). Nothing is analyzed before a package is installed.
 - Compromised releases whose source looks clean at import time.
 
@@ -239,7 +239,10 @@ Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypas
 - **Native code bypasses Python's audit events.** C extensions reach files, network and processes with no Python event. For `ctypes` the guard checks the names of the functions looked up, which stops `ctypes.CDLL(None).getenv` but not a call through a raw address (`test_libc_function_by_address`). This cannot be closed from inside the process; it needs an OS-level layer (seccomp, Landlock, an egress filter).
 - **Pre-connected sockets.** `send()` on a socket that was connected before the window raises no event (`test_send_on_preconnected_socket`).
 - **Not a security boundary.** Plain attempts to switch the guard off (assigning to its policy or hook, removing it from `sys.meta_path`) are refused, but code running in the same process can still find a way (`test_package_can_disable_the_hook`).
-- **Import time only.** Nothing is watched once the import has finished. A package that starts a thread which waits for a moment gets around the guard this way. A package can also edit `.guardrc` after import, outside the window.
+- **Import time only.** Once the import has finished, only the threads the package left running are watched. Code that runs later on the application's threads (`atexit`, signal timers, callbacks) is not.
+- **Threads left running can use the network.** Otherwise honest background threads (telemetry, for example) would break. Variables that are not on the list can leave this way; the connection is in the JSON log if one is configured.
+- **A refusal after the import cannot fail the import.** The operation is refused inside the thread (`PermissionError` or `KeyError`) and reported on stderr; the package stays loaded. If a package's thread runs your callback in its own loop, the callback is restricted too: allow the package.
+- **Changes after the import.** A package can also edit `.guardrc` after import, outside the window.
 - **Weak spots in file matching.** `blocked_paths` match as substrings (a directory like `.sshfoo` also matches); SQL `ATTACH` opens a second SQLite file unseen (`test_sqlite_attach`).
 - **Benign dependencies stay loaded.** After a block, the culprit and the blocked import are removed, but unrelated dependencies they imported remain (re-importing a C extension such as numpy is unsafe).
 - **Writing to a protected variable blocks the import.** `os.environ['DATABASE_URL'] = ...` by a package (as `python-dotenv` does) is treated as a finding; the write itself is ignored.
