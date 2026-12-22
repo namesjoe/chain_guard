@@ -14,7 +14,7 @@ PyPI: <https://pypi.org/project/supply-chain-guard/>
 
 ## Features
 
-- **Secret environment variables are hidden, not just logged.** While a third-party package is being imported, `os.environ` (and `os.environb`, the raw `posix.environ`) is replaced by a proxy that hides the protected variables (for example `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `DATABASE_URL`) from `os.environ[...]`, `.get()`, `os.getenv`, `in`, `.items()`, `.copy()` and iteration. The package never receives the value; the attempt blocks the import.
+- **Secret environment variables are hidden, not just logged.** While a third-party package is being imported, `os.environ` (and `os.environb`, the raw `posix.environ`) is replaced by a proxy that hides the protected variables (for example `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `DATABASE_URL`) from `os.environ[...]`, `.get()`, `os.getenv`, `in`, `.items()`, `.copy()` and iteration. The package never receives the value. Asking for a protected variable by name blocks the import; walking the whole environment, as many ordinary libraries do, only leaves the protected variables out and is reported.
 - **Sensitive files are blocked before they are read.** Opening a protected path (`~/.ssh`, `~/.aws`, `~/.kube`, `/proc/self/environ`, ...) through `open`, `pathlib`, `io.open`, `os.open` or `shutil` raises `PermissionError` from the `open` audit event, before the file is opened. Paths are compared after `realpath`, so `chdir`, symlinks and `..` do not help.
 - **Network and processes are blocked during import.** `socket.connect`, `sendto`/`sendmsg` (UDP), forward DNS lookups (`getaddrinfo`, `gethostbyname`), `os.system`, `subprocess`, `exec*`, `spawn`, `fork` and `forkpty`.
 - **Dependency chains and culprit naming.** Imports triggered by the package happen inside the same watched window. The message names the package whose code did it, not just the one you imported. Only modules loaded in that window can be blamed, so a malicious package cannot frame a library that was already loaded.
@@ -174,7 +174,7 @@ The log gets one JSON object per line. A finding is written before the package g
 ```
 
 - `type`: `start` (once per process), `finding`, `import` (when an outermost import ends).
-- `kind`: `env.read`, `env.dump`, `env.write`, `env.delete`, `file.open`, `guard.modify`, `process`, `net.connect`, `net.send`, `net.dns`. `action`: `block` or `record`. `result`: `clean`, `recorded` or `blocked`.
+- `kind`: `env.read`, `env.dump`, `env.write`, `env.delete`, `file.open`, `guard.modify`, `process`, `net.connect`, `net.send`, `net.dns`. `action`: `block`, `hide` (an environment dump without the protected variables) or `record`. `result`: `clean`, `recorded` (findings, but the import went on) or `blocked`.
 - Values of variables and contents of files are never logged, but targets are: paths, host names, and the full command line of `os.system`. The file is created readable by its owner only.
 
 ## What happens on detection
@@ -188,7 +188,7 @@ ImportError: ⛔ malware_pkg blocked!
    To allow malware_pkg (only if you trust it), either: ...
 ```
 
-Packages that do none of this are reported as `✅ Safe`. All guard messages are written to **stderr**, so stdout stays clean for programs that use it as a data channel. If stderr is closed or missing, the guard stays silent instead of failing.
+Packages that do none of this are reported as `✅ Safe`. If a package walked the whole environment, the line below it lists the protected variables that were hidden. All guard messages are written to **stderr**, so stdout stays clean for programs that use it as a data channel. If stderr is closed or missing, the guard stays silent instead of failing.
 
 ## How it works
 
@@ -234,6 +234,8 @@ Standard-library modules are recognized by their location (the interpreter's std
 
 Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypasses.py`):
 
+- **Variables that are not on the list are visible.** A package that copies the whole environment during import gets every variable except the protected ones, and the import is not blocked for that alone. Sending the copy out during the import is blocked, sending it later is not. Add your own secrets to `blocked_env_vars`.
+- **An incomplete copy may stay in the package.** A package that copies the environment at import and uses the copy later will not find the protected variables in it. Allow the package if it needs them.
 - **Native code bypasses Python's audit events.** `ctypes` (for example `ctypes.CDLL(None).open(...)`) and C extensions reach files, network and processes with no Python event. This cannot be closed from inside the process; it needs an OS-level layer (seccomp, Landlock, an egress filter). Tracked by `test_ctypes_libc_open`.
 - **Pre-connected sockets.** `send()` on a socket that was connected before the window raises no event (`test_send_on_preconnected_socket`).
 - **Not a security boundary.** A package running in the same process can modify or disable the guard (`test_package_can_disable_the_hook`).
