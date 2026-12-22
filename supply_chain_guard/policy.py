@@ -105,6 +105,18 @@ class Policy:
         self.guard_files = set()
         self.log_file = None
 
+    def freeze(self):
+        """No changes from here on: `POLICY.mode = "monitor"` must not be enough to
+        switch the guard off."""
+        for name in ("env_vars", "paths", "allowed_packages", "guard_files"):
+            setattr(self, name, frozenset(getattr(self, name)))
+        self._frozen = True
+
+    def __setattr__(self, name, value):
+        if getattr(self, "_frozen", False):
+            raise AttributeError("the policy cannot be changed while the guard is running")
+        super().__setattr__(name, value)
+
     def is_allowed_package(self, name):
         """True if `name` is an allowed package or lives below one (pkg allows pkg.sub)."""
         if not isinstance(name, str):

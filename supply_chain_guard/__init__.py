@@ -230,14 +230,14 @@ def _sqlite_path(database):
 	return database
 
 
-def _is_guard_file(path):
+def _is_guard_file(path, policy):
 	"""True for any file called .guardrc, the file GUARD_CONFIG_PATH names and the JSON log."""
 	spellings = _spellings(path)
 	if spellings is None:
 		return False
 	fold = rules.fold_case
 	return (any(fold(os.path.basename(p)) == _CONFIG_BASENAME for p in spellings)
-			or fold(spellings[1]) in {fold(p) for p in POLICY.guard_files})
+			or fold(spellings[1]) in {fold(p) for p in policy.guard_files})
 
 
 def _process_target(event, args):
@@ -320,7 +320,7 @@ class _GuardedEnviron(MutableMapping):
 		if not self._in_window():
 			return False
 		try:
-			return self._name(key) in POLICY.env_vars
+			return self._name(key) in self._hook.policy.env_vars
 		except TypeError:  # unhashable / non-str key: let the real environ complain
 			return False
 
@@ -434,9 +434,9 @@ class SafeLoader:
 		if is_top_level:
 			self.hook.top_level_module = self.fullname
 			self.hook.exempt_threads = _other_live_threads()
-			self.hook.detected_in_chain = []
-			self.hook.culprits = []
-			self.hook.recorded = []
+			self.hook.detected_in_chain = ()
+			self.hook.culprits = ()
+			self.hook.recorded = ()
 			self.hook.dumped = set()
 			import_error = None
 			self.hook.loaded_in_window = set()
@@ -474,6 +474,7 @@ class SafeLoader:
 					os.environb = original_environb
 				if original_native is not None:
 					native_mod.environ = original_native
+				self.hook.keep_in_front()
 				self.hook.top_level_module = None
 				self.hook.exempt_threads = frozenset()
 				self.hook.log_import(self.fullname, import_error)
@@ -485,7 +486,7 @@ class SafeLoader:
 					self.hook.quarantine(self.fullname, msg)
 					_write("   ⛔ blocked\n")
 					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}\n   {hint}")
-				elif self.hook.recorded and POLICY.mode == rules.ENFORCE:
+				elif self.hook.recorded and self.hook.policy.mode == rules.ENFORCE:
 					_write("   ✅ Safe\n" + "".join(f"   - {f}: hidden from the package\n" for f in self.hook.recorded))
 				elif self.hook.recorded:
 					_write(f"   👁 {len(self.hook.recorded)} finding(s), not blocked (monitor mode)\n"
@@ -495,17 +496,36 @@ class SafeLoader:
 
 
 class SafeImportHook:
-	def __init__(self, log=None):
+	def __init__(self, policy, log=None):
+		self.policy = policy
 		self.log = log         # JsonLog or None
 		self.exec_depth = 0
 		self.top_level_module = None
 		self.exempt_threads = frozenset()
-		self.detected_in_chain = []  # findings the policy blocked in the current window
-		self.culprits = []     # modules whose code triggered a blocked finding
-		self.recorded = []     # findings that do not fail the import (monitor mode, hidden dumps)
+		# tuples, so that a package cannot clear them
+		self.detected_in_chain = ()  # findings the policy blocked in the current window
+		self.culprits = ()     # modules whose code triggered a blocked finding
+		self.recorded = ()     # findings that do not fail the import (monitor mode, hidden dumps)
 		self.dumped = set()    # (culprit, variable) already reported as part of a dump
 		self.loaded_in_window = set()  # modules that started executing in the current window
 		self.quarantined = {}  # name -> reason; refused for the rest of the process
+
+	def __setattr__(self, name, value):
+		"""Only the guard's own code may change the hook: `hook.top_level_module = None`
+		in a package would otherwise switch the guard off."""
+		if sys._getframe(1).f_globals is not globals():
+			if self.in_window():
+				self.report(rules.GUARD_MODIFY, f"import hook ({name})", "change the import hook of the guard")
+			raise AttributeError("the import hook of the guard cannot be changed")
+		super().__setattr__(name, value)
+
+	def keep_in_front(self):
+		"""Undo what a package did to sys.meta_path. Putting a finder first is
+		legitimate, but would hide later imports; removing the hook is not."""
+		if not any(finder is self for finder in sys.meta_path):
+			self.report(rules.GUARD_MODIFY, "sys.meta_path", "remove the import hook of the guard")
+		if not sys.meta_path or sys.meta_path[0] is not self:
+			sys.meta_path[:] = [self] + [finder for finder in sys.meta_path if finder is not self]
 
 	def in_window(self):
 		"""True while a package is being imported, for the threads that belong to it."""
@@ -534,7 +554,7 @@ class SafeImportHook:
 			name = frame.f_globals.get("__name__")
 			if name in self.loaded_in_window:
 				return False
-			if POLICY.is_allowed_package(name):
+			if self.policy.is_allowed_package(name):
 				return True
 			frame = frame.f_back
 		return False
@@ -544,13 +564,13 @@ class SafeImportHook:
 
 	def would_refuse(self, kind, target):
 		"""The policy's answer without recording anything."""
-		return rules.refuses(POLICY.decide(self._event(kind, target)))
+		return rules.refuses(self.policy.decide(self._event(kind, target)))
 
 	def report(self, kind, target, finding):
 		"""Hand something a package did to the policy and record it if it is a
 		finding. True if the operation must be refused."""
 		event = self._event(kind, target)
-		action = POLICY.decide(event)
+		action = self.policy.decide(event)
 		if action == rules.ALLOW:
 			return False
 		if action == rules.RECORD:
@@ -566,12 +586,15 @@ class SafeImportHook:
 		"""Record a finding once, naming the module that caused it when that is not
 		the module being imported (a dependency, or a thread's target)."""
 		if action == rules.BLOCK and event.culprit not in self.culprits:
-			self.culprits.append(event.culprit)
+			self.culprits += (event.culprit,)
 		if event.culprit != self.top_level_module:
 			finding += f" (in {event.culprit})"
 		findings = self.detected_in_chain if action == rules.BLOCK else self.recorded
 		if finding not in findings:
-			findings.append(finding)
+			if action == rules.BLOCK:
+				self.detected_in_chain += (finding,)
+			else:
+				self.recorded += (finding,)
 			if self.log:
 				self.log.write("finding", **{"import": self.top_level_module}, culprit=event.culprit,
 							   kind=event.kind, target=event.target, action=action)
@@ -657,7 +680,7 @@ class SafeImportHook:
 			candidates = args[1:2] if event == "os.symlink" else (
 				args[:2] if event in ("os.rename", "os.link") else args[:1])
 			for path in candidates:
-				if _is_guard_file(path):
+				if _is_guard_file(path, self.policy):
 					self._check(rules.GUARD_MODIFY, os.fsdecode(path), f"modify guard file {os.fsdecode(path)}",
 								f"ChainGuard: modifying {os.fsdecode(path)} blocked")
 					break
@@ -675,7 +698,7 @@ class SafeImportHook:
 			path = args[0]
 			# The guard's own config must not be edited while code is being imported.
 			if (_opens_for_write(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
-					and _is_guard_file(path)):
+					and _is_guard_file(path, self.policy)):
 				name = os.fsdecode(path)
 				self._check(rules.GUARD_MODIFY, name, f"modify guard file {name}",
 							f"ChainGuard: modifying {name} blocked")
@@ -685,7 +708,7 @@ class SafeImportHook:
 	def _check_path(self, kind, path, verb):
 		"""Check one path against the protected ones."""
 		spellings = _spellings(path)
-		if spellings is None or not POLICY.is_protected_path(*spellings):
+		if spellings is None or not self.policy.is_protected_path(*spellings):
 			return
 		raw, real = spellings
 		finding = f"{verb} {raw}" + (f" (-> {real})" if real != raw else "")
@@ -696,7 +719,7 @@ class SafeImportHook:
 			return None
 		if fullname.partition('.')[0] == __name__:  # the guard itself
 			return None
-		if POLICY.is_allowed_package(fullname):
+		if self.policy.is_allowed_package(fullname):
 			return None
 		for name, (reason, hint) in self.quarantined.items():
 			if fullname == name or fullname.startswith(name + "."):
@@ -740,7 +763,8 @@ def install():
 		POLICY.guard_files.add(log.path)
 		log.write("start", mode=POLICY.mode, python=sys.version.split()[0])
 
-	hook = SafeImportHook(log)
+	POLICY.freeze()
+	hook = SafeImportHook(POLICY, log)
 	if not any(isinstance(h, SafeImportHook) for h in sys.meta_path):
 		sys.meta_path.insert(0, hook)
 		sys.addaudithook(hook.audit_hook)

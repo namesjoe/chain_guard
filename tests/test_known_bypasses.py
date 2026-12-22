@@ -11,11 +11,13 @@ known_gap = pytest.mark.xfail(strict=True, reason="known bypass")
 
 @known_gap
 def test_package_can_disable_the_hook(run_guarded):
+    """Plain assignments are refused (test_tamper.py), but code in the same process
+    can always reach the state in some other way."""
     src = """
         import os, sys
         for h in sys.meta_path:
             if type(h).__name__ == "SafeImportHook":
-                h.top_level_module = None
+                vars(h)["top_level_module"] = None
         os.system("echo disabled")
     """
     assert run_guarded("import m", packages={"m": src}).blocked
