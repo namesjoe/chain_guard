@@ -1,0 +1,70 @@
+"""Decides what happens about something a watched package did.
+
+Detection (the environment proxy and the audit hook in __init__.py) only builds an
+Event. Whether it is allowed or blocked is decided here and nowhere else."""
+from typing import NamedTuple
+
+# Decisions
+ALLOW = "allow"    # not a finding
+BLOCK = "block"    # refuse the operation and fail the import
+
+# Event kinds
+ENV_READ = "env.read"
+ENV_DUMP = "env.dump"          # iterating or copying the whole environment
+ENV_WRITE = "env.write"
+ENV_DELETE = "env.delete"
+FILE_OPEN = "file.open"        # opening a protected path
+GUARD_FILE = "guard.modify"    # changing the guard's own files
+PROCESS = "process"
+NET_CONNECT = "net.connect"
+NET_SEND = "net.send"
+NET_DNS = "net.dns"
+
+
+class Event(NamedTuple):
+    kind: str
+    target: str            # variable, path, command, address or host name
+    culprit: str           # module whose code did it
+    trusted: bool = False  # done by a package the user allowed
+
+
+DEFAULT_ENV_VARS = frozenset({
+    'AWS_SECRET_ACCESS_KEY', 'AWS_ACCESS_KEY_ID',
+    'GITHUB_TOKEN', 'GITHUB_PAT',
+    'OPENAI_API_KEY', 'STRIPE_API_KEY',
+    'DATABASE_PASSWORD', 'DATABASE_URL',
+    'PRIVATE_KEY', 'SECRET_KEY',
+    'ENCRYPTION_KEY', 'JWT_SECRET',
+})
+
+DEFAULT_PATHS = frozenset({
+    '/.ssh', '/.aws', '/.config/gcloud',
+    '/.github', '/.kube',
+    '/root/.ssh', '/root/.aws',
+    '/proc/self/environ',  # the environment as a file (Linux)
+})
+
+
+class Policy:
+    """The rules in force: what is protected, who is trusted, what to do."""
+
+    def __init__(self):
+        self.env_vars = set(DEFAULT_ENV_VARS)
+        self.paths = set(DEFAULT_PATHS)
+        # Import names of packages the user trusts: never wrapped, never restricted
+        # (their own dependencies still are).
+        self.allowed_packages = set()
+        # Real paths of the config file named by GUARD_CONFIG_PATH. A package must not
+        # be able to change it (nor any file called .guardrc) while it is imported.
+        self.config_files = set()
+
+    def is_allowed_package(self, name):
+        """True if `name` is an allowed package or lives below one (pkg allows pkg.sub)."""
+        if not isinstance(name, str):
+            return False
+        return any(name == a or name.startswith(a + ".") for a in self.allowed_packages)
+
+    def decide(self, event):
+        if event.trusted:
+            return ALLOW
+        return BLOCK

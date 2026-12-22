@@ -7,32 +7,13 @@ import threading
 from collections.abc import MutableMapping
 from pathlib import Path
 
+from . import policy as rules
+
 _guard_installed = False
 
-DANGEROUS_ENV_VARS = {
-	'AWS_SECRET_ACCESS_KEY', 'AWS_ACCESS_KEY_ID',
-	'GITHUB_TOKEN', 'GITHUB_PAT',
-	'OPENAI_API_KEY', 'STRIPE_API_KEY',
-	'DATABASE_PASSWORD', 'DATABASE_URL',
-	'PRIVATE_KEY', 'SECRET_KEY',
-	'ENCRYPTION_KEY', 'JWT_SECRET',
-}
+# The rules in force; filled from the config and the environment below.
+POLICY = rules.Policy()
 
-# Import names of packages the user trusts: never wrapped, never restricted (their
-# own dependencies still are). From "allowed_packages" in .guardrc and the
-# CHAIN_GUARD_ALLOW environment variable (comma-separated).
-ALLOWED_PACKAGES = set()
-
-DANGEROUS_PATHS = {
-	'/.ssh', '/.aws', '/.config/gcloud',
-	'/.github', '/.kube',
-	'/root/.ssh', '/root/.aws',
-	'/proc/self/environ',  # the environment as a file (Linux)
-}
-
-# Real paths of the config file named by GUARD_CONFIG_PATH. A package must not be
-# able to change it (nor any file called .guardrc) while it is being imported.
-_CONFIG_FILES = set()
 _CONFIG_BASENAME = ".guardrc"
 
 def _write(text):
@@ -62,7 +43,7 @@ def _load_enterprise_config():
     env_path = os.environ.get("GUARD_CONFIG_PATH")
     if env_path:
         config_path = Path(env_path)
-        _CONFIG_FILES.add(os.path.realpath(env_path))
+        POLICY.config_files.add(os.path.realpath(env_path))
     else:
         try:
             config_path = Path.cwd() / ".guardrc"
@@ -87,9 +68,9 @@ def _load_enterprise_config():
         return
 
     targets = {
-        "blocked_env_vars": DANGEROUS_ENV_VARS,
-        "blocked_paths": DANGEROUS_PATHS,
-        "allowed_packages": ALLOWED_PACKAGES,
+        "blocked_env_vars": POLICY.env_vars,
+        "blocked_paths": POLICY.paths,
+        "allowed_packages": POLICY.allowed_packages,
     }
     for key, value in data.items():
         if key == "version":
@@ -119,14 +100,7 @@ def _load_enterprise_config():
     _log(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
 
 _load_enterprise_config()
-ALLOWED_PACKAGES.update(n.strip() for n in os.environ.get("CHAIN_GUARD_ALLOW", "").split(",") if n.strip())
-
-
-def _is_allowed(name):
-	"""True if `name` is an allowed package or lives below one (pkg allows pkg.sub)."""
-	if not isinstance(name, str):
-		return False
-	return any(name == a or name.startswith(a + ".") for a in ALLOWED_PACKAGES)
+POLICY.allowed_packages.update(n.strip() for n in os.environ.get("CHAIN_GUARD_ALLOW", "").split(",") if n.strip())
 
 
 def _allow_hint(names):
@@ -210,7 +184,7 @@ def _is_guard_config(path):
 		return False
 	real = os.path.realpath(raw)
 	return (os.path.basename(raw) == _CONFIG_BASENAME or os.path.basename(real) == _CONFIG_BASENAME
-			or real in _CONFIG_FILES)
+			or real in POLICY.config_files)
 
 
 def _process_target(event, args):
@@ -256,7 +230,7 @@ def _other_live_threads():
 
 class _GuardedEnviron(MutableMapping):
 	"""Stand-in for os.environ / os.environb while a third-party package is being
-	imported. Variables from DANGEROUS_ENV_VARS look absent (the value is never
+	imported. Variables the policy protects look absent (the value is never
 	handed out) and every attempt to reach one is recorded as a detection.
 
 	Patching os.environ.get() is not enough: os.environ[...], items(), copy(),
@@ -271,7 +245,7 @@ class _GuardedEnviron(MutableMapping):
 	def _name(self, key):
 		return os.fsdecode(key) if isinstance(key, bytes) else key
 
-	def _is_hidden(self, key):
+	def _is_watched(self, key):
 		# Threads that already existed when the import started (the application's
 		# own workers) keep seeing the real environment and are not blamed on the
 		# package. Threads created during the import count as part of it.
@@ -279,45 +253,49 @@ class _GuardedEnviron(MutableMapping):
 				or threading.get_ident() in self._hook.exempt_threads):
 			return False
 		try:
-			dangerous = self._name(key) in DANGEROUS_ENV_VARS
+			return self._name(key) in POLICY.env_vars
 		except TypeError:  # unhashable / non-str key: let the real environ complain
 			return False
-		return dangerous and not self._hook.caller_allowed()
 
-	def _record(self, what):
-		self._hook.note(what)
+	def _refused(self, kind, key, verb):
+		"""Report an access to one variable; True if it must not go through."""
+		if not self._is_watched(key):
+			return False
+		name = self._name(key)
+		return self._hook.report(kind, name, f"{verb} env {name}")
+
+	def _watched_names(self):
+		return ", ".join(sorted(self._name(k) for k in self._real if self._is_watched(k)))
 
 	def __getitem__(self, key):
-		if self._is_hidden(key):
-			self._record(f"read env {self._name(key)}")
+		if self._refused(rules.ENV_READ, key, "read"):
 			raise KeyError(key)
 		return self._real[key]
 
 	def __contains__(self, key):
-		if self._is_hidden(key):
-			self._record(f"read env {self._name(key)}")
+		if self._refused(rules.ENV_READ, key, "read"):
 			return False
 		return key in self._real
 
 	def __iter__(self):
-		hidden = [k for k in self._real if self._is_hidden(k)]
-		if hidden:
-			names = ", ".join(sorted(self._name(k) for k in hidden))
-			self._record(f"dump of env incl. {names}")
-		return iter([k for k in self._real if not self._is_hidden(k)])
+		names = self._watched_names()
+		if names and self._hook.report(rules.ENV_DUMP, names, f"dump of env incl. {names}"):
+			return iter([k for k in self._real if not self._is_watched(k)])
+		return iter(list(self._real))
 
 	def __len__(self):
-		return sum(1 for k in self._real if not self._is_hidden(k))
+		names = self._watched_names()
+		if names and self._hook.would_block(rules.ENV_DUMP, names):
+			return sum(1 for k in self._real if not self._is_watched(k))
+		return len(self._real)
 
 	def __setitem__(self, key, value):
-		if self._is_hidden(key):  # never overwrite a protected variable
-			self._record(f"write env {self._name(key)}")
+		if self._refused(rules.ENV_WRITE, key, "write"):  # never overwrite a protected variable
 			return
 		self._real[key] = value
 
 	def __delitem__(self, key):
-		if self._is_hidden(key):
-			self._record(f"delete env {self._name(key)}")
+		if self._refused(rules.ENV_DELETE, key, "delete"):
 			raise KeyError(key)
 		del self._real[key]
 
@@ -432,19 +410,35 @@ class SafeImportHook:
 			name = frame.f_globals.get("__name__")
 			if name in self.loaded_in_window:
 				return False
-			if _is_allowed(name):
+			if POLICY.is_allowed_package(name):
 				return True
 			frame = frame.f_back
 		return False
 
-	def note(self, finding):
+	def _event(self, kind, target):
+		return rules.Event(kind, str(target), self._culprit_module(), self.caller_allowed())
+
+	def would_block(self, kind, target):
+		"""The policy's answer without recording anything."""
+		return POLICY.decide(self._event(kind, target)) == rules.BLOCK
+
+	def report(self, kind, target, finding):
+		"""Hand something a package did to the policy and record it if it is a
+		finding. True if the operation must be refused."""
+		event = self._event(kind, target)
+		action = POLICY.decide(event)
+		if action == rules.ALLOW:
+			return False
+		self._note(event, finding)
+		return action == rules.BLOCK
+
+	def _note(self, event, finding):
 		"""Record a finding once, naming the module that caused it when that is not
 		the module being imported (a dependency, or a thread's target)."""
-		culprit = self._culprit_module()
-		if culprit not in self.culprits:
-			self.culprits.append(culprit)
-		if culprit != self.top_level_module:
-			finding += f" (in {culprit})"
+		if event.culprit not in self.culprits:
+			self.culprits.append(event.culprit)
+		if event.culprit != self.top_level_module:
+			finding += f" (in {event.culprit})"
 		if finding not in self.detected_in_chain:
 			self.detected_in_chain.append(finding)
 
@@ -459,13 +453,10 @@ class SafeImportHook:
 			self.quarantined[name] = (f"the import of {blocked_import} was blocked ({summary})", hint)
 		_purge_modules(names)
 
-	def _block(self, finding, message):
-		"""Record the finding once and refuse the operation (unless an allowed
-		package is doing it)."""
-		if self.caller_allowed():
-			return
-		self.note(finding)
-		raise PermissionError(message)
+	def _check(self, kind, target, finding, message):
+		"""Report an operation and refuse it if the policy says so."""
+		if self.report(kind, target, finding):
+			raise PermissionError(message)
 
 	def audit_hook(self, event, args):
 		if not self.top_level_module:
@@ -477,24 +468,25 @@ class SafeImportHook:
 
 		if event in _PROCESS_EVENTS:
 			command = _process_target(event, args)
-			self._block(f"process execution ({command})",
+			self._check(rules.PROCESS, command, f"process execution ({command})",
 						f"ChainGuard: OS command execution blocked: {command}")
 
 		elif event == "socket.connect":
 			address = args[1] if len(args) > 1 else args[0]
-			self._block(f"network connection to {address}",
+			self._check(rules.NET_CONNECT, address, f"network connection to {address}",
 						f"ChainGuard: Network connection blocked to {address}")
 
 		elif event in _SEND_EVENTS:
 			address = args[1] if len(args) > 1 else None
-			self._block(f"network send to {address}",
+			self._check(rules.NET_SEND, address, f"network send to {address}",
 						f"ChainGuard: Network send blocked to {address}")
 
 		elif event in _DNS_EVENTS:
 			host = args[0] if args else None
 			if _is_dns_name(host):
 				name = os.fsdecode(host) if isinstance(host, bytes) else host
-				self._block(f"DNS lookup of {name}", f"ChainGuard: DNS lookup blocked: {name}")
+				self._check(rules.NET_DNS, name, f"DNS lookup of {name}",
+							f"ChainGuard: DNS lookup blocked: {name}")
 
 		elif event in _CONFIG_TOUCH_EVENTS:
 			# remove/truncate act on args[0]; rename on both ends; symlink/link create args[1]
@@ -502,7 +494,7 @@ class SafeImportHook:
 				args[:2] if event == "os.rename" else args[:1])
 			for path in candidates:
 				if _is_guard_config(path):
-					self._block(f"modify guard config {os.fsdecode(path)}",
+					self._check(rules.GUARD_FILE, os.fsdecode(path), f"modify guard config {os.fsdecode(path)}",
 								f"ChainGuard: modifying {os.fsdecode(path)} blocked")
 					break
 
@@ -519,17 +511,18 @@ class SafeImportHook:
 			# The guard's own config must not be edited while code is being imported.
 			if (_opens_for_write(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
 					and _is_guard_config(path_str)):
-				self._block(f"modify guard config {path_str}", f"ChainGuard: modifying {path_str} blocked")
+				self._check(rules.GUARD_FILE, path_str, f"modify guard config {path_str}",
+							f"ChainGuard: modifying {path_str} blocked")
 				return
 			# The event carries the path as the caller wrote it, so also check where
 			# it really points: a relative path after os.chdir(), a symlink, "..".
 			real = os.path.realpath(path_str)
-			for danger in DANGEROUS_PATHS:
+			for danger in POLICY.paths:
 				if danger in path_str or danger in real:
 					finding = f"read file {path_str}"
 					if real != path_str:
 						finding += f" (-> {real})"
-					self._block(finding, f"ChainGuard: reading {path_str} blocked")
+					self._check(rules.FILE_OPEN, real, finding, f"ChainGuard: reading {path_str} blocked")
 					return
 
 	def find_spec(self, fullname, path=None, target=None):
@@ -539,7 +532,7 @@ class SafeImportHook:
 		# package called `_x`, `pipx...` or `setuptools_x` skip the guard entirely.
 		if fullname.partition('.')[0] in _EXEMPT_TOP_LEVEL:
 			return None
-		if _is_allowed(fullname):
+		if POLICY.is_allowed_package(fullname):
 			return None
 		for name, (reason, hint) in self.quarantined.items():
 			if fullname == name or fullname.startswith(name + "."):
