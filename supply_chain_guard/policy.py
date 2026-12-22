@@ -2,6 +2,8 @@
 
 Detection (the environment proxy and the audit hook in __init__.py) only builds an
 Event. Whether it is allowed or blocked is decided here and nowhere else."""
+import re
+import sys
 from typing import NamedTuple
 
 # Decisions
@@ -21,11 +23,21 @@ ENV_DUMP = "env.dump"          # iterating or copying the whole environment
 ENV_WRITE = "env.write"
 ENV_DELETE = "env.delete"
 FILE_OPEN = "file.open"        # opening a protected path
+FILE_LIST = "file.list"        # listing a protected directory
+FILE_CHANGE = "file.change"    # moving, linking, truncating or deleting a protected path
 GUARD_MODIFY = "guard.modify"  # changing the guard's own files or variables
 PROCESS = "process"
 NET_CONNECT = "net.connect"
 NET_SEND = "net.send"
 NET_DNS = "net.dns"
+
+# The environment of any process, this one included, whatever name it is reached by.
+_PROC_ENVIRON = re.compile(r"/proc/[^/]+(/task/[^/]+)?/environ$")
+
+
+def fold_case(path):
+    """~/.SSH is ~/.ssh on the file systems macOS and Windows use by default."""
+    return path.casefold() if sys.platform in ("darwin", "win32") else path
 
 
 def refuses(action):
@@ -83,6 +95,14 @@ class Policy:
         if not isinstance(name, str):
             return False
         return any(name == a or name.startswith(a + ".") for a in self.allowed_packages)
+
+    def is_protected_path(self, *spellings):
+        """True if one of the spellings of a path (as written, resolved) is protected."""
+        for path in spellings:
+            path = fold_case(path)
+            if any(fold_case(p) in path for p in self.paths) or _PROC_ENVIRON.search(path):
+                return True
+        return False
 
     def decide(self, event):
         if event.trusted:

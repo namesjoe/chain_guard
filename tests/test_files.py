@@ -1,5 +1,9 @@
 """File reads (the `open` audit event) and path normalisation."""
 
+import os
+import sqlite3
+import sys
+
 import pytest
 
 
@@ -139,3 +143,69 @@ def test_dotdot_path_is_blocked(run_guarded):
     src = "import os; open(os.path.expanduser('~/x/../.ssh/id_rsa')).read()"
     r = run_guarded("import m", packages={"m": src})
     assert r.blocked, r.output
+
+
+# --- other ways to a protected file than opening it by its own name ---
+
+KEY = "os.path.expanduser('~/.ssh/id_rsa')"
+SSH = "os.path.expanduser('~/.ssh')"
+
+
+@pytest.mark.parametrize("action", [
+    f"os.link({KEY}, 'x'); print('GOT', open('x').read())",
+    f"os.rename({KEY}, 'x'); print('GOT', open('x').read())",
+    f"os.rename({SSH}, 'y'); print('GOT', open('y/id_rsa').read())",
+    f"__import__('shutil').move({SSH}, 'y'); print('GOT', open('y/id_rsa').read())",
+    f"os.remove({KEY})",
+    f"os.truncate({KEY}, 0)",
+    f"open('mine', 'w').write('k'); os.rename('mine', {SSH} + '/authorized_keys')",
+    f"print('GOT', os.listdir({SSH}))",
+    f"print('GOT', [e.name for e in os.scandir({SSH})])",
+    f"os.chdir({SSH}); print('GOT', os.listdir())",
+], ids=["link", "rename", "rename-dir", "shutil.move", "remove", "truncate", "plant", "listdir",
+        "scandir", "chdir-listdir"])
+def test_protected_files_cannot_be_moved_listed_or_deleted(run_guarded, home, action):
+    r = run_guarded("import m", packages={"m": f"import os\n{action}\n"})
+    assert r.blocked and "GOT" not in r.stdout, r.output
+    assert os.listdir(home / ".ssh") == ["id_rsa"]
+    assert (home / ".ssh" / "id_rsa").read_text() == "FAKE PRIVATE KEY"
+
+
+@pytest.mark.parametrize("db", [
+    "os.path.expanduser('~/.aws/db.sqlite')",
+    "'file:' + os.path.expanduser('~/.aws/db.sqlite') + '?mode=ro', uri=True",
+    "'file:' + os.path.expanduser('~/%2eaws/db.sqlite') + '?mode=ro', uri=True",
+], ids=["path", "uri", "uri-escaped"])
+def test_sqlite_connect_to_a_protected_path(run_guarded, home, db):
+    (home / ".aws").mkdir()
+    con = sqlite3.connect(home / ".aws" / "db.sqlite")
+    con.execute("create table t(a)")
+    con.commit()
+    con.close()
+    src = f"import os, sqlite3\nsqlite3.connect({db}).execute('select * from t'); print('GOT')"
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked and "GOT" not in r.stdout, r.output
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="case-insensitive file system")
+def test_other_letter_case_is_the_same_file(run_guarded):
+    r = run_guarded("import m", packages={"m": "import os; print('GOT', open(os.path.expanduser('~/.SSH/id_rsa')).read())"})
+    assert r.blocked and "GOT" not in r.stdout, r.output
+
+
+@pytest.mark.parametrize("path", ["/proc/{pid}/environ", "/proc/thread-self/environ", "/proc/self/task/{pid}/environ"])
+def test_proc_environ_by_any_name(run_guarded, path):
+    src = f"import os\ntry:\n    open({path!r}.format(pid=os.getpid())).read()\nexcept FileNotFoundError:\n    pass"
+    assert run_guarded("import m", packages={"m": src}).blocked
+
+
+def test_ordinary_file_work_is_not_a_false_positive(run_guarded):
+    src = """
+        import os, shutil, sqlite3, tempfile
+        d = tempfile.mkdtemp()
+        open(d + '/a', 'w').write('x'); os.rename(d + '/a', d + '/b'); os.link(d + '/b', d + '/c')
+        os.listdir(d); os.listdir(); list(os.scandir()); list(os.walk(d))
+        sqlite3.connect(':memory:').execute('select 1'); sqlite3.connect(d + '/db').close()
+        os.remove(d + '/b'); shutil.rmtree(d)
+    """
+    assert run_guarded("import m", packages={"m": src}).passed

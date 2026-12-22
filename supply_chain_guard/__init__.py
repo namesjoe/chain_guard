@@ -6,6 +6,7 @@ import sysconfig
 import threading
 from collections.abc import MutableMapping
 from pathlib import Path
+from urllib.parse import unquote
 
 from . import policy as rules
 from .jsonlog import JsonLog
@@ -188,8 +189,9 @@ _PROCESS_EVENTS = {"os.system", "subprocess.Popen", "os.exec", "os.posix_spawn",
 				   "os.spawn", "os.fork", "os.forkpty"}
 # Audit events that send data to a chosen address without connect().
 _SEND_EVENTS = {"socket.sendto", "socket.sendmsg"}
-# Audit events that remove or replace a file (the guard config must survive them).
-_CONFIG_TOUCH_EVENTS = {"os.remove", "os.rename", "os.truncate", "os.symlink", "os.link"}
+# Audit events that remove, replace or rename a file.
+_PATH_CHANGE_EVENTS = {"os.remove": "delete", "os.rename": "move", "os.truncate": "truncate",
+					   "os.symlink": "create link", "os.link": "link"}
 # Audit events that change the environment child processes inherit.
 _ENV_CHANGE_EVENTS = {"os.putenv", "os.unsetenv"}
 # Forward DNS lookups: the looked-up name itself can carry stolen data out.
@@ -208,15 +210,39 @@ def _opens_for_write(mode, flags):
 	return isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
 
 
-def _is_guard_file(path):
-	"""True for any file called .guardrc, the file GUARD_CONFIG_PATH names and the JSON log."""
+def _spellings(path):
+	"""A path as the caller wrote it and where it really points (a relative path
+	after os.chdir(), a symlink, ".."), or None for a file descriptor."""
+	if path is None:  # os.listdir() and os.scandir() without an argument
+		path = "."
+	if isinstance(path, int):
+		return None
 	try:
 		raw = os.path.expanduser(os.fsdecode(path))
-	except (TypeError, ValueError):  # a file descriptor, None, ...
+		return raw, os.path.realpath(raw)
+	except (TypeError, ValueError):
+		return None
+
+
+def _sqlite_path(database):
+	"""The file behind a sqlite3.connect() argument, which may be a file: URI."""
+	try:
+		database = os.fsdecode(database)
+	except TypeError:
+		return database
+	if database.startswith("file:"):
+		database = unquote(database[5:].partition("?")[0].partition("#")[0])
+	return database
+
+
+def _is_guard_file(path):
+	"""True for any file called .guardrc, the file GUARD_CONFIG_PATH names and the JSON log."""
+	spellings = _spellings(path)
+	if spellings is None:
 		return False
-	real = os.path.realpath(raw)
-	return (os.path.basename(raw) == _CONFIG_BASENAME or os.path.basename(real) == _CONFIG_BASENAME
-			or real in POLICY.guard_files)
+	fold = rules.fold_case
+	return (any(fold(os.path.basename(p)) == _CONFIG_BASENAME for p in spellings)
+			or fold(spellings[1]) in {fold(p) for p in POLICY.guard_files})
 
 
 def _process_target(event, args):
@@ -581,9 +607,9 @@ class SafeImportHook:
 				self._check(rules.GUARD_MODIFY, name, f"{verb} guard variable {name}",
 							f"ChainGuard: changing {name} blocked")
 
-		elif event in _CONFIG_TOUCH_EVENTS:
-			# remove/truncate act on args[0]; rename and link on both ends (a hard link
-			# to a guard file is a second name to write through); symlink creates args[1]
+		elif event in _PATH_CHANGE_EVENTS:
+			# remove/truncate act on args[0]; rename and link on both ends (either would
+			# give the file a second, unprotected name); symlink creates args[1]
 			candidates = args[1:2] if event == "os.symlink" else (
 				args[:2] if event in ("os.rename", "os.link") else args[:1])
 			for path in candidates:
@@ -591,33 +617,35 @@ class SafeImportHook:
 					self._check(rules.GUARD_MODIFY, os.fsdecode(path), f"modify guard file {os.fsdecode(path)}",
 								f"ChainGuard: modifying {os.fsdecode(path)} blocked")
 					break
+				self._check_path(rules.FILE_CHANGE, path, _PATH_CHANGE_EVENTS[event])
+
+		elif event in ("os.listdir", "os.scandir"):
+			self._check_path(rules.FILE_LIST, args[0], "list directory")
+
+		elif event == "sqlite3.connect":  # opens the file without an `open` event
+			self._check_path(rules.FILE_OPEN, _sqlite_path(args[0]), "read file")
 
 		elif event == "open":
 			# Fired by open(), io.open, os.open and pathlib *before* the file is
 			# opened, so a sensitive file is refused instead of read-then-reported.
 			path = args[0]
-			if isinstance(path, int):  # an already open file descriptor
-				return
-			try:
-				path_str = os.path.expanduser(os.fsdecode(path))
-			except TypeError:
-				return
 			# The guard's own config must not be edited while code is being imported.
 			if (_opens_for_write(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
-					and _is_guard_file(path_str)):
-				self._check(rules.GUARD_MODIFY, path_str, f"modify guard file {path_str}",
-							f"ChainGuard: modifying {path_str} blocked")
+					and _is_guard_file(path)):
+				name = os.fsdecode(path)
+				self._check(rules.GUARD_MODIFY, name, f"modify guard file {name}",
+							f"ChainGuard: modifying {name} blocked")
 				return
-			# The event carries the path as the caller wrote it, so also check where
-			# it really points: a relative path after os.chdir(), a symlink, "..".
-			real = os.path.realpath(path_str)
-			for danger in POLICY.paths:
-				if danger in path_str or danger in real:
-					finding = f"read file {path_str}"
-					if real != path_str:
-						finding += f" (-> {real})"
-					self._check(rules.FILE_OPEN, real, finding, f"ChainGuard: reading {path_str} blocked")
-					return
+			self._check_path(rules.FILE_OPEN, path, "read file")
+
+	def _check_path(self, kind, path, verb):
+		"""Check one path against the protected ones."""
+		spellings = _spellings(path)
+		if spellings is None or not POLICY.is_protected_path(*spellings):
+			return
+		raw, real = spellings
+		finding = f"{verb} {raw}" + (f" (-> {real})" if real != raw else "")
+		self._check(kind, real, finding, f"ChainGuard: {verb} {raw} blocked")
 
 	def find_spec(self, fullname, path=None, target=None):
 		if fullname in sys.builtin_module_names:
