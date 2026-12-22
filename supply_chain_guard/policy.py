@@ -61,9 +61,10 @@ class Policy:
         # Import names of packages the user trusts: never wrapped, never restricted
         # (their own dependencies still are).
         self.allowed_packages = set()
-        # Real paths of the config file named by GUARD_CONFIG_PATH. A package must not
-        # be able to change it (nor any file called .guardrc) while it is imported.
-        self.config_files = set()
+        # Real paths of the file GUARD_CONFIG_PATH names and of the JSON log. A package
+        # must not be able to change them (nor any .guardrc) while it is imported.
+        self.guard_files = set()
+        self.log_file = None
 
     def is_allowed_package(self, name):
         """True if `name` is an allowed package or lives below one (pkg allows pkg.sub)."""

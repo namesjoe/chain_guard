@@ -8,6 +8,7 @@ from collections.abc import MutableMapping
 from pathlib import Path
 
 from . import policy as rules
+from .jsonlog import JsonLog
 
 _guard_installed = False
 
@@ -46,6 +47,7 @@ def _set_mode(value, source):
 _TRUSTED_ONLY = {
     "allowed_packages": "Allow packages with CHAIN_GUARD_ALLOW",
     "mode": "Set it with CHAIN_GUARD_MODE",
+    "log_file": "Set it with CHAIN_GUARD_LOG",
 }
 
 def _load_enterprise_config():
@@ -57,7 +59,7 @@ def _load_enterprise_config():
     env_path = os.environ.get("GUARD_CONFIG_PATH")
     if env_path:
         config_path = Path(env_path)
-        POLICY.config_files.add(os.path.realpath(env_path))
+        POLICY.guard_files.add(os.path.realpath(env_path))
     else:
         try:
             config_path = Path.cwd() / ".guardrc"
@@ -100,10 +102,16 @@ def _load_enterprise_config():
         if key == "mode":
             _set_mode(value, config_path.name)
             continue
+        if key == "log_file":
+            if isinstance(value, str) and value.strip():
+                POLICY.log_file = value.strip()
+            else:
+                _warn(f'{config_path.name}: "log_file" must be a non-empty string; this entry was ignored')
+            continue
         target = targets.get(key)
         if target is None:
             _warn(f"{config_path.name}: unknown key {key!r} ignored (likely a typo; "
-                  f"known keys: version, mode, {', '.join(targets)})")
+                  f"known keys: version, mode, log_file, {', '.join(targets)})")
             continue
         if not isinstance(value, list):
             _warn(f'{config_path.name}: "{key}" must be a list of strings, got '
@@ -120,6 +128,8 @@ def _load_enterprise_config():
 _load_enterprise_config()
 if os.environ.get("CHAIN_GUARD_MODE"):
     _set_mode(os.environ["CHAIN_GUARD_MODE"].strip().lower(), "CHAIN_GUARD_MODE")
+if os.environ.get("CHAIN_GUARD_LOG", "").strip():
+    POLICY.log_file = os.environ["CHAIN_GUARD_LOG"].strip()
 POLICY.allowed_packages.update(n.strip() for n in os.environ.get("CHAIN_GUARD_ALLOW", "").split(",") if n.strip())
 
 
@@ -196,15 +206,15 @@ def _opens_for_write(mode, flags):
 	return isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
 
 
-def _is_guard_config(path):
-	"""True for any file called .guardrc and for the file GUARD_CONFIG_PATH names."""
+def _is_guard_file(path):
+	"""True for any file called .guardrc, the file GUARD_CONFIG_PATH names and the JSON log."""
 	try:
 		raw = os.path.expanduser(os.fsdecode(path))
 	except (TypeError, ValueError):  # a file descriptor, None, ...
 		return False
 	real = os.path.realpath(raw)
 	return (os.path.basename(raw) == _CONFIG_BASENAME or os.path.basename(real) == _CONFIG_BASENAME
-			or real in POLICY.config_files)
+			or real in POLICY.guard_files)
 
 
 def _process_target(event, args):
@@ -212,6 +222,13 @@ def _process_target(event, args):
 		return event
 	value = args[1] if event == "os.spawn" and len(args) > 1 else (args[0] if args else event)
 	return os.fsdecode(value) if isinstance(value, bytes) else value
+
+
+def _address(address):
+	"""host:port for an IP address tuple, the path for a Unix socket."""
+	if isinstance(address, tuple) and len(address) >= 2:
+		return f"{address[0]}:{address[1]}"
+	return os.fsdecode(address) if isinstance(address, bytes) else str(address)
 
 
 def _is_dns_name(host):
@@ -354,6 +371,7 @@ class SafeLoader:
 			self.hook.culprits = []
 			self.hook.recorded = []
 			self.hook.dumped = set()
+			import_error = None
 			self.hook.loaded_in_window = set()
 			_write(f"🔍 Checking: {self.fullname}")
 
@@ -376,6 +394,10 @@ class SafeLoader:
 		try:
 			# Делегируем реальную загрузку модулю Python
 			self.real_loader.exec_module(module)
+		except BaseException as e:
+			if is_top_level:
+				import_error = type(e).__name__
+			raise
 		finally:
 			self.hook.exec_depth -= 1
 			if is_top_level:
@@ -387,6 +409,7 @@ class SafeLoader:
 					native_mod.environ = original_native
 				self.hook.top_level_module = None
 				self.hook.exempt_threads = frozenset()
+				self.hook.log_import(self.fullname, import_error)
 
 				# Если поймали малварь — выбрасываем исключение
 				if self.hook.detected_in_chain:
@@ -403,7 +426,8 @@ class SafeLoader:
 
 
 class SafeImportHook:
-	def __init__(self):
+	def __init__(self, log=None):
+		self.log = log         # JsonLog or None
 		self.exec_depth = 0
 		self.top_level_module = None
 		self.exempt_threads = frozenset()
@@ -475,6 +499,16 @@ class SafeImportHook:
 		findings = self.detected_in_chain if action == rules.BLOCK else self.recorded
 		if finding not in findings:
 			findings.append(finding)
+			if self.log:
+				self.log.write("finding", **{"import": self.top_level_module}, culprit=event.culprit,
+							   kind=event.kind, target=event.target, action=action)
+
+	def log_import(self, name, error):
+		if self.log:
+			self.log.write("import", **{"import": name}, error=error,
+						   result=("blocked" if self.detected_in_chain else
+								   "recorded" if self.recorded else "clean"),
+						   findings=len(self.detected_in_chain) + len(self.recorded))
 
 	def quarantine(self, blocked_import, summary):
 		"""Roll back a blocked import: drop the culprits and the blocked module from
@@ -499,6 +533,8 @@ class SafeImportHook:
 		# restricted; the importing thread and threads it spawned are.
 		if threading.get_ident() in self.exempt_threads:
 			return
+		if self.log and self.log.busy:  # the guard's own write to its log
+			return
 
 		if event in _PROCESS_EVENTS:
 			command = _process_target(event, args)
@@ -507,12 +543,12 @@ class SafeImportHook:
 
 		elif event == "socket.connect":
 			address = args[1] if len(args) > 1 else args[0]
-			self._check(rules.NET_CONNECT, address, f"network connection to {address}",
+			self._check(rules.NET_CONNECT, _address(address), f"network connection to {address}",
 						f"ChainGuard: Network connection blocked to {address}")
 
 		elif event in _SEND_EVENTS:
 			address = args[1] if len(args) > 1 else None
-			self._check(rules.NET_SEND, address, f"network send to {address}",
+			self._check(rules.NET_SEND, _address(address), f"network send to {address}",
 						f"ChainGuard: Network send blocked to {address}")
 
 		elif event in _DNS_EVENTS:
@@ -527,8 +563,8 @@ class SafeImportHook:
 			candidates = args[1:2] if event in ("os.symlink", "os.link") else (
 				args[:2] if event == "os.rename" else args[:1])
 			for path in candidates:
-				if _is_guard_config(path):
-					self._check(rules.GUARD_FILE, os.fsdecode(path), f"modify guard config {os.fsdecode(path)}",
+				if _is_guard_file(path):
+					self._check(rules.GUARD_FILE, os.fsdecode(path), f"modify guard file {os.fsdecode(path)}",
 								f"ChainGuard: modifying {os.fsdecode(path)} blocked")
 					break
 
@@ -544,8 +580,8 @@ class SafeImportHook:
 				return
 			# The guard's own config must not be edited while code is being imported.
 			if (_opens_for_write(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
-					and _is_guard_config(path_str)):
-				self._check(rules.GUARD_FILE, path_str, f"modify guard config {path_str}",
+					and _is_guard_file(path_str)):
+				self._check(rules.GUARD_FILE, path_str, f"modify guard file {path_str}",
 							f"ChainGuard: modifying {path_str} blocked")
 				return
 			# The event carries the path as the caller wrote it, so also check where
@@ -605,7 +641,12 @@ def install():
 	if os.environ.get("CHAIN_GUARD_BYPASS") == "1":
 		return
 
-	hook = SafeImportHook()
+	log = JsonLog(POLICY.log_file, _warn) if POLICY.log_file else None
+	if log:
+		POLICY.guard_files.add(log.path)
+		log.write("start", mode=POLICY.mode, python=sys.version.split()[0])
+
+	hook = SafeImportHook(log)
 	if not any(isinstance(h, SafeImportHook) for h in sys.meta_path):
 		sys.meta_path.insert(0, hook)
 		sys.addaudithook(hook.audit_hook)
