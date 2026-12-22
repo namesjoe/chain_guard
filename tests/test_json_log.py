@@ -15,9 +15,19 @@ def log(tmp_path):
 
 
 def test_blocked_import_is_logged(run_guarded, log):
-    r = run_guarded("import sheep_pkg", fixtures=["sheep_pkg", "wolf_pkg"], env={"CHAIN_GUARD_LOG": str(log)})
-    assert r.blocked, r.output
-    start, finding, result = _records(log)
+    # Caught here: an uncaught exception makes Ubuntu's system Python import apport,
+    # its crash reporter, and those imports are logged as well.
+    code = """
+        try:
+            import sheep_pkg
+        except ImportError:
+            print('REFUSED')
+    """
+    r = run_guarded(code, fixtures=["sheep_pkg", "wolf_pkg"], env={"CHAIN_GUARD_LOG": str(log)})
+    assert "REFUSED" in r.stdout, r.output
+    records = _records(log)
+    assert len(records) == 3, records
+    start, finding, result = records
     assert start["type"] == "start" and start["mode"] == "enforce"
     assert {k: finding[k] for k in ("type", "kind", "target", "culprit", "import", "action")} == {
         "type": "finding", "kind": "env.read", "target": "GITHUB_TOKEN",
