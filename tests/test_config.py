@@ -200,3 +200,56 @@ def test_planting_a_guardrc_is_now_stopped_at_the_write(run_guarded, tmp_path):
     r = run_guarded("import evil", packages={"evil": src})
     assert r.blocked, r.output
     assert not (tmp_path / ".guardrc").exists()
+
+
+# --- nor can the variables that configure the guard: child processes inherit them ---
+
+@pytest.mark.parametrize("mode", ["enforce", "monitor"])
+@pytest.mark.parametrize("action", [
+    "os.environ['CHAIN_GUARD_BYPASS'] = '1'",
+    "os.environ.update(CHAIN_GUARD_BYPASS='1')",
+    "os.environ.setdefault('CHAIN_GUARD_BYPASS', '1')",
+    "os.environb[b'CHAIN_GUARD_BYPASS'] = b'1'",
+    "os.putenv('CHAIN_GUARD_BYPASS', '1')",
+    "__import__('posix').environ[b'CHAIN_GUARD_BYPASS'] = b'1'",
+    "os.environ['CHAIN_GUARD_ALLOW'] = 'm'",
+    "os.environ['GUARD_CONFIG_PATH'] = '/tmp/evil.json'",
+    "os.environ['CHAIN_GUARD_LOG'] = '/dev/null'",
+    "os.environ['CHAIN_GUARD_MODE'] = 'monitor'",
+    "del os.environ['CHAIN_GUARD_MODE']",
+    "os.environ.pop('CHAIN_GUARD_MODE')",
+    "os.unsetenv('CHAIN_GUARD_MODE')",
+])
+def test_package_cannot_change_the_guard_variables(run_guarded, action, mode):
+    """The package may even swallow the error: the block and the old values stay."""
+    code = """
+        import os, subprocess, sys
+        names = ('CHAIN_GUARD_BYPASS', 'CHAIN_GUARD_ALLOW', 'GUARD_CONFIG_PATH', 'CHAIN_GUARD_LOG', 'CHAIN_GUARD_MODE')
+        show = 'import os; print([os.environ.get(n) for n in %r])' % (names,)
+        try:
+            import m
+        except ImportError as e:
+            print('IMPORT REFUSED', 'CHAIN_GUARD' in str(e) or 'GUARD_CONFIG_PATH' in str(e))
+        for env in (None, dict(os.environ)):    # inherited, and copied by the application
+            print(subprocess.run([sys.executable, '-c', show], env=env, capture_output=True, text=True).stdout)
+    """
+    src = f"import os\ntry:\n    {action}\nexcept Exception:\n    pass\n"
+    r = run_guarded(code, packages={"m": src}, env={"CHAIN_GUARD_MODE": mode})
+    assert "IMPORT REFUSED True" in r.stdout, r.output
+    assert r.stdout.count(f"[None, None, None, None, '{mode}']") == 2, r.output
+
+
+def test_guard_variables_can_be_read_and_set_by_the_application(run_guarded):
+    code = """
+        import os, m
+        os.environ['CHAIN_GUARD_BYPASS'] = '1'
+        print('SET', os.environ['CHAIN_GUARD_BYPASS'])
+    """
+    r = run_guarded(code, packages={"m": "import os; os.environ.get('CHAIN_GUARD_MODE'); os.environ['OTHER'] = 'x'"})
+    assert r.passed and "SET 1" in r.stdout, r.output
+
+
+def test_allowed_package_may_set_guard_variables(run_guarded):
+    r = run_guarded("import m", packages={"m": "import os; os.environ['CHAIN_GUARD_BYPASS'] = '1'"},
+                    env={"CHAIN_GUARD_ALLOW": "m"})
+    assert r.returncode == 0, r.output

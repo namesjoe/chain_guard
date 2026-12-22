@@ -20,7 +20,7 @@ ENV_DUMP = "env.dump"          # iterating or copying the whole environment
 ENV_WRITE = "env.write"
 ENV_DELETE = "env.delete"
 FILE_OPEN = "file.open"        # opening a protected path
-GUARD_FILE = "guard.modify"    # changing the guard's own files
+GUARD_MODIFY = "guard.modify"  # changing the guard's own files or variables
 PROCESS = "process"
 NET_CONNECT = "net.connect"
 NET_SEND = "net.send"
@@ -50,6 +50,13 @@ DEFAULT_PATHS = frozenset({
     '/proc/self/environ',  # the environment as a file (Linux)
 })
 
+# Variables that configure the guard. Child processes inherit them, so a package that
+# sets one during its import would weaken the guard there (it loads from a .pth).
+GUARD_ENV_VARS = frozenset({
+    'CHAIN_GUARD_BYPASS', 'CHAIN_GUARD_MODE', 'CHAIN_GUARD_LOG',
+    'CHAIN_GUARD_ALLOW', 'GUARD_CONFIG_PATH',
+})
+
 
 class Policy:
     """The rules in force: what is protected, who is trusted, what to do."""
@@ -75,8 +82,8 @@ class Policy:
     def decide(self, event):
         if event.trusted:
             return ALLOW
-        # The guard's own files stay protected in every mode: a package could
+        # The guard's own files and variables stay protected in every mode: a package could
         # otherwise use a monitor run to allow itself for the next, enforcing one.
-        if self.mode == MONITOR and event.kind != GUARD_FILE:
+        if self.mode == MONITOR and event.kind != GUARD_MODIFY:
             return RECORD
         return BLOCK

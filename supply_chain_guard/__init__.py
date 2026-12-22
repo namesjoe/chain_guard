@@ -190,6 +190,8 @@ _PROCESS_EVENTS = {"os.system", "subprocess.Popen", "os.exec", "os.posix_spawn",
 _SEND_EVENTS = {"socket.sendto", "socket.sendmsg"}
 # Audit events that remove or replace a file (the guard config must survive them).
 _CONFIG_TOUCH_EVENTS = {"os.remove", "os.rename", "os.truncate", "os.symlink", "os.link"}
+# Audit events that change the environment child processes inherit.
+_ENV_CHANGE_EVENTS = {"os.putenv", "os.unsetenv"}
 # Forward DNS lookups: the looked-up name itself can carry stolen data out.
 # (Reverse lookups put only an IP on the wire, so they are not blocked.)
 _DNS_EVENTS = {"socket.getaddrinfo", "socket.gethostbyname"}
@@ -282,12 +284,15 @@ class _GuardedEnviron(MutableMapping):
 	def _name(self, key):
 		return os.fsdecode(key) if isinstance(key, bytes) else key
 
-	def _is_watched(self, key):
+	def _in_window(self):
 		# Threads that already existed when the import started (the application's
 		# own workers) keep seeing the real environment and are not blamed on the
 		# package. Threads created during the import count as part of it.
-		if (self._hook.top_level_module is None
-				or threading.get_ident() in self._hook.exempt_threads):
+		return (self._hook.top_level_module is not None
+				and threading.get_ident() not in self._hook.exempt_threads)
+
+	def _is_watched(self, key):
+		if not self._in_window():
 			return False
 		try:
 			return self._name(key) in POLICY.env_vars
@@ -300,6 +305,14 @@ class _GuardedEnviron(MutableMapping):
 			return False
 		name = self._name(key)
 		return self._hook.report(kind, name, f"{verb} env {name}")
+
+	def _guard_setting_refused(self, key, verb):
+		"""Same for changing a variable that configures the guard. os.environ would
+		also raise os.putenv (see audit_hook); the raw posix.environ does not."""
+		name = self._name(key)
+		if not (isinstance(name, str) and name in rules.GUARD_ENV_VARS and self._in_window()):
+			return False
+		return self._hook.report(rules.GUARD_MODIFY, name, f"{verb} guard variable {name}")
 
 	def _watched_names(self):
 		return ", ".join(sorted(self._name(k) for k in self._real if self._is_watched(k)))
@@ -327,12 +340,13 @@ class _GuardedEnviron(MutableMapping):
 		return len(self._real)
 
 	def __setitem__(self, key, value):
-		if self._refused(rules.ENV_WRITE, key, "write"):  # never overwrite a protected variable
+		# never overwrite a protected variable or a setting of the guard
+		if self._refused(rules.ENV_WRITE, key, "write") or self._guard_setting_refused(key, "set"):
 			return
 		self._real[key] = value
 
 	def __delitem__(self, key):
-		if self._refused(rules.ENV_DELETE, key, "delete"):
+		if self._refused(rules.ENV_DELETE, key, "delete") or self._guard_setting_refused(key, "delete"):
 			raise KeyError(key)
 		del self._real[key]
 
@@ -558,6 +572,13 @@ class SafeImportHook:
 				self._check(rules.NET_DNS, name, f"DNS lookup of {name}",
 							f"ChainGuard: DNS lookup blocked: {name}")
 
+		elif event in _ENV_CHANGE_EVENTS:
+			name = os.fsdecode(args[0]) if isinstance(args[0], bytes) else args[0]
+			if name in rules.GUARD_ENV_VARS:
+				verb = "set" if event == "os.putenv" else "delete"
+				self._check(rules.GUARD_MODIFY, name, f"{verb} guard variable {name}",
+							f"ChainGuard: changing {name} blocked")
+
 		elif event in _CONFIG_TOUCH_EVENTS:
 			# remove/truncate act on args[0]; rename and link on both ends (a hard link
 			# to a guard file is a second name to write through); symlink creates args[1]
@@ -565,7 +586,7 @@ class SafeImportHook:
 				args[:2] if event in ("os.rename", "os.link") else args[:1])
 			for path in candidates:
 				if _is_guard_file(path):
-					self._check(rules.GUARD_FILE, os.fsdecode(path), f"modify guard file {os.fsdecode(path)}",
+					self._check(rules.GUARD_MODIFY, os.fsdecode(path), f"modify guard file {os.fsdecode(path)}",
 								f"ChainGuard: modifying {os.fsdecode(path)} blocked")
 					break
 
@@ -582,7 +603,7 @@ class SafeImportHook:
 			# The guard's own config must not be edited while code is being imported.
 			if (_opens_for_write(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
 					and _is_guard_file(path_str)):
-				self._check(rules.GUARD_FILE, path_str, f"modify guard file {path_str}",
+				self._check(rules.GUARD_MODIFY, path_str, f"modify guard file {path_str}",
 							f"ChainGuard: modifying {path_str} blocked")
 				return
 			# The event carries the path as the caller wrote it, so also check where
