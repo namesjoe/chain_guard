@@ -21,7 +21,7 @@ PyPI: <https://pypi.org/project/supply-chain-guard/>
 - **Blocked imports are rolled back.** The culprit and the blocked import are removed from `sys.modules` and refused for the rest of the process.
 - **Per-package allowlist.** `CHAIN_GUARD_ALLOW` or `allowed_packages` in the file named by `GUARD_CONFIG_PATH`; the block message tells you exactly how.
 - **Monitor mode and a JSON log.** `CHAIN_GUARD_MODE=monitor` reports what packages do without blocking anything; `CHAIN_GUARD_LOG` writes every finding as a JSON line. See [Monitor mode](#monitor-mode-and-the-json-log).
-- **The guard protects its own config.** A package cannot rewrite, delete or plant `.guardrc` (or the `GUARD_CONFIG_PATH` file) while it is imported, and `allowed_packages` is not trusted from a `.guardrc` in the working directory.
+- **The guard protects its own config.** A package cannot rewrite, delete or plant `.guardrc` (or the `GUARD_CONFIG_PATH` file) while it is imported, and `allowed_packages` is not trusted from a `.guardrc` in the working directory. It cannot set or delete the `CHAIN_GUARD_*` and `GUARD_CONFIG_PATH` variables either, so child processes keep their protection.
 - **Thread-aware.** Threads that were already running before the import (your application's) are not restricted; the importing thread and threads the package starts are.
 - **Quiet on stdout, loud on mistakes.** Status goes to stderr; a broken config is a warning, not silence.
 - **Configurable** (`.guardrc`, `GUARD_CONFIG_PATH`) and **dependency-free**.
@@ -162,7 +162,7 @@ or `"mode"` and `"log_file"` in the file that `GUARD_CONFIG_PATH` points to (the
 
 > **Monitor mode does not protect you.** Packages get the real secrets, files, network and processes. Use it only with packages you already run.
 
-- Nothing is blocked or quarantined, with one exception: changing the guard's own files (config and log) is still refused and fails the import.
+- Nothing is blocked or quarantined, with one exception: changing the guard's own files (config and log) or its environment variables is still refused and fails the import.
 - An unknown mode is reported as a warning and treated as `enforce`.
 - Like `allowed_packages`, both settings are ignored with a warning in a `.guardrc` found in the working directory: a package could have written it.
 
