@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(git tag:*)",
+      "Bash(twine upload:*)",
+      "Bash(uvx twine upload:*)",
+      "Bash(gh release create:*)",
+      "Bash(gh pr merge:*)"
+    ]
+  }
+}
