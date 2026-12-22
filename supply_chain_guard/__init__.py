@@ -335,7 +335,7 @@ class _GuardedEnviron(MutableMapping):
 
 	def __len__(self):
 		names = self._watched_names()
-		if names and self._hook.would_block(rules.ENV_DUMP, names):
+		if names and self._hook.would_refuse(rules.ENV_DUMP, names):
 			return sum(1 for k in self._real if not self._is_watched(k))
 		return len(self._real)
 
@@ -427,11 +427,13 @@ class SafeLoader:
 
 				# Если поймали малварь — выбрасываем исключение
 				if self.hook.detected_in_chain:
-					msg = " + ".join(self.hook.detected_in_chain)
+					msg = " + ".join(self.hook.recorded + self.hook.detected_in_chain)
 					hint = _allow_hint(c.partition(".")[0] for c in (self.hook.culprits or [self.fullname]))
 					self.hook.quarantine(self.fullname, msg)
 					_write("   ⛔ blocked\n")
 					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}\n   {hint}")
+				elif self.hook.recorded and POLICY.mode == rules.ENFORCE:
+					_write("   ✅ Safe\n" + "".join(f"   - {f}: hidden from the package\n" for f in self.hook.recorded))
 				elif self.hook.recorded:
 					_write(f"   👁 {len(self.hook.recorded)} finding(s), not blocked (monitor mode)\n"
 						   + "".join(f"   - {f}\n" for f in self.hook.recorded))
@@ -447,7 +449,7 @@ class SafeImportHook:
 		self.exempt_threads = frozenset()
 		self.detected_in_chain = []  # findings the policy blocked in the current window
 		self.culprits = []     # modules whose code triggered a blocked finding
-		self.recorded = []     # findings the policy only recorded (monitor mode)
+		self.recorded = []     # findings that do not fail the import (monitor mode, hidden dumps)
 		self.dumped = set()    # (culprit, variable) already reported as part of a dump
 		self.loaded_in_window = set()  # modules that started executing in the current window
 		self.quarantined = {}  # name -> reason; refused for the rest of the process
@@ -483,9 +485,9 @@ class SafeImportHook:
 	def _event(self, kind, target):
 		return rules.Event(kind, str(target), self._culprit_module(), self.caller_allowed())
 
-	def would_block(self, kind, target):
+	def would_refuse(self, kind, target):
 		"""The policy's answer without recording anything."""
-		return POLICY.decide(self._event(kind, target)) == rules.BLOCK
+		return rules.refuses(POLICY.decide(self._event(kind, target)))
 
 	def report(self, kind, target, finding):
 		"""Hand something a package did to the policy and record it if it is a
@@ -501,7 +503,7 @@ class SafeImportHook:
 			elif kind == rules.ENV_READ and (event.culprit, target) in self.dumped:
 				return False
 		self._note(event, finding, action)
-		return action == rules.BLOCK
+		return rules.refuses(action)
 
 	def _note(self, event, finding, action):
 		"""Record a finding once, naming the module that caused it when that is not

@@ -5,18 +5,66 @@ import pytest
 
 # --- os.environ proxy: the protected value is never handed to the package ---
 
-def test_env_items_dump_is_blocked(run_guarded):
-    src = "import os; d = dict(os.environ.items())"
+DUMPS = [
+    "dict(os.environ)",
+    "dict(os.environ.items())",
+    "os.environ.copy()",
+    "{**os.environ}",
+    "[k + '=' + v for k, v in os.environ.items()]",
+    "list(os.environ.values()) + list(os.environ)",
+    "dict(os.environb)",
+    "dict(__import__('posix').environ)",
+    "repr(os.environ)",
+]
+
+
+@pytest.mark.parametrize("expr", DUMPS)
+def test_dump_hides_protected_variables_without_blocking(run_guarded, expr):
+    """Ordinary libraries (tqdm, fsspec) walk the environment for their own settings."""
+    src = f"import os\nos.environ['MINE'] = 'my-value'\nprint('DUMP', {expr})"
+    r = run_guarded("import m\nprint('APP CONTINUES')", packages={"m": src})
+    assert r.passed and "APP CONTINUES" in r.stdout, r.output
+    assert "my-value" in r.stdout, r.stdout
+    assert "fake-aws-secret" not in r.output and "fake-github-token" not in r.output, r.output
+    assert "AWS_SECRET_ACCESS_KEY" not in r.stdout, r.stdout
+
+
+def test_hiding_is_reported(run_guarded):
+    """The package may keep an incomplete copy: the user must be able to see why."""
+    r = run_guarded("import m", packages={"m": "import os; dict(os.environ)"})
+    assert "dump of env incl. AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN" in r.stderr and "hidden" in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("then", [
+    "os.system('true')",
+    "socket.create_connection(('127.0.0.1', 9), 1)",
+    "socket.getaddrinfo('x.example.com', 80)",
+    "os.environ.get('GITHUB_TOKEN')",
+])
+def test_dump_followed_by_another_finding_blocks_and_names_both(run_guarded, then):
+    src = f"import os, socket\ndict(os.environ)\ntry:\n    {then}\nexcept Exception:\n    pass\n"
     r = run_guarded("import m", packages={"m": src})
     assert r.blocked, r.output
-    assert "AWS_SECRET_ACCESS_KEY" in r.output
+    assert "dump of env" in r.output, r.output
+
+
+def test_dumping_dependency_is_not_blamed_for_someone_elses_finding(run_guarded):
+    code = """
+        try:
+            import evil
+        except ImportError as e:
+            print('CAUGHT')
+        import dumper
+        print('DUMPER OK')
+    """
+    r = run_guarded(code, packages={"dumper": "import os; dict(os.environ)",
+                                    "evil": "import dumper, os\nos.environ.get('GITHUB_TOKEN')"})
+    assert "CAUGHT" in r.stdout and "DUMPER OK" in r.stdout, r.output
+    assert "CHAIN_GUARD_ALLOW=dumper" not in r.output, r.output
 
 
 @pytest.mark.parametrize("expr", [
     "os.environ['AWS_SECRET_ACCESS_KEY']",
-    "os.environ.copy()",
-    "dict(os.environ)",
-    "list(os.environ.values())",
     "'AWS_SECRET_ACCESS_KEY' in os.environ",
     "os.environ.pop('AWS_SECRET_ACCESS_KEY', None)",
     "os.environ.setdefault('AWS_SECRET_ACCESS_KEY', 'x')",

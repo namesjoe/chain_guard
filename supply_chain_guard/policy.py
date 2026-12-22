@@ -7,6 +7,7 @@ from typing import NamedTuple
 # Decisions
 ALLOW = "allow"    # not a finding
 RECORD = "record"  # let it happen, but report it
+HIDE = "hide"      # refuse the operation (protected data is left out), but let the import go on
 BLOCK = "block"    # refuse the operation and fail the import
 
 # Modes
@@ -25,6 +26,10 @@ PROCESS = "process"
 NET_CONNECT = "net.connect"
 NET_SEND = "net.send"
 NET_DNS = "net.dns"
+
+
+def refuses(action):
+    return action in (HIDE, BLOCK)
 
 
 class Event(NamedTuple):
@@ -86,4 +91,8 @@ class Policy:
         # otherwise use a monitor run to allow itself for the next, enforcing one.
         if self.mode == MONITOR and event.kind != GUARD_MODIFY:
             return RECORD
+        # Ordinary libraries walk os.environ for their own settings, so walking it is
+        # no sign of malice by itself. The protected variables are left out.
+        if event.kind == ENV_DUMP:
+            return HIDE
         return BLOCK

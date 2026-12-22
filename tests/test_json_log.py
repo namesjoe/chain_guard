@@ -49,6 +49,14 @@ def test_monitor_logs_every_kind_and_no_secret_values(run_guarded, log):
     assert "fake-github-token" not in text and "new-secret" not in text and "FAKE PRIVATE KEY" not in text
 
 
+def test_hidden_dump_is_logged_as_recorded(run_guarded, log):
+    r = run_guarded("import m", packages={"m": "import os; dict(os.environ)"}, env={"CHAIN_GUARD_LOG": str(log)})
+    assert r.returncode == 0, r.output
+    _, finding, result = _records(log)
+    assert (finding["kind"], finding["action"]) == ("env.dump", "hide")
+    assert (result["result"], result["findings"]) == ("recorded", 1)
+
+
 def test_clean_and_failing_imports(run_guarded, log):
     code = """
         import clean
