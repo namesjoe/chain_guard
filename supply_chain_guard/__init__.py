@@ -869,7 +869,7 @@ class SafeImportHook(_Sealed):
 		# the threads the package started are, the latter also after the import.
 		if not self.watching():
 			return
-		if self.log and self.log.busy:  # the guard's own write to its log
+		if event == "open" and self.log and self.log.is_own_open(args[0]):  # writing its log
 			return
 
 		if event in _PROCESS_EVENTS:

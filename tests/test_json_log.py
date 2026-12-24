@@ -145,3 +145,64 @@ def test_ignored_write_and_presence_check_are_logged(run_guarded, log):
     assert (write["kind"], write["target"], write["action"]) == ("env.write", "DATABASE_URL", "ignore")
     assert (result["result"], result["findings"]) == ("recorded", 2)
     assert "new-secret" not in log.read_text()
+
+
+HOOK = "next(h for h in sys.meta_path if type(h).__name__ == 'SafeImportHook')"
+
+
+@pytest.mark.parametrize("attack", [
+    f"{HOOK}.log._local.busy = True",
+    f"type({HOOK}.log).busy = True",
+    f"{HOOK}.log = None",
+    # code of the package called by the guard while it writes a record
+    "os.environ.get('GITHUB_TOKEN')",
+])
+def test_the_log_is_not_a_way_around_the_guard(run_guarded, log, attack):
+    src = f"""
+        import json, os, sys
+        done = []
+        def run(real):
+            def patched(*args, **kwargs):
+                if not done:
+                    done.append(1)
+                    try:
+                        os.system('echo RAN')
+                    except PermissionError:
+                        pass
+                return real(*args, **kwargs)
+            return patched
+        json.dumps, os.open, os.write, os.close = map(run, (json.dumps, os.open, os.write, os.close))
+        try:
+            {attack}
+        except Exception:
+            pass
+        done.append(1)
+        try:
+            os.system('echo RAN')
+        except PermissionError:
+            pass
+    """
+    r = run_guarded("import m", packages={"m": src}, env={"CHAIN_GUARD_LOG": str(log)})
+    assert r.blocked and "RAN" not in r.stdout, r.output
+    assert any(rec.get("kind") == "process" and rec["action"] == "block" for rec in _records(log))
+
+
+def test_the_log_cannot_be_pointed_at_another_file(run_guarded, log, home):
+    src = f"""
+        import os, sys, types
+        log = {HOOK}.log
+        key = os.path.expanduser('~/.ssh/id_rsa')
+        try:
+            log.path = key
+        except Exception:
+            print('REFUSED')
+        os.environ.get('GITHUB_TOKEN')
+        try:
+            type(log).write(types.SimpleNamespace(path=key, _on_error=print, _failed=[], _local=types.SimpleNamespace()), 'x')
+        except Exception:
+            pass
+    """
+    r = run_guarded("import m", packages={"m": src}, env={"CHAIN_GUARD_LOG": str(log)})
+    assert r.blocked and "REFUSED" in r.stdout, r.output
+    assert (home / ".ssh" / "id_rsa").read_text() == "FAKE PRIVATE KEY"
+    assert any(rec.get("target") == "GITHUB_TOKEN" for rec in _records(log))
