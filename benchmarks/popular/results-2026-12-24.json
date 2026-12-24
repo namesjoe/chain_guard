@@ -1,0 +1,3552 @@
+{
+ "commit": "7f8d683",
+ "image": "python:3.12-slim aarch64",
+ "top_level": [
+  {
+   "sample": "aiohttp",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "aiohttp",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "alembic",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "alembic",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "annotated-types",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "annotated_types",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "anthropic",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "anthropic",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "anyio",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "anyio",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "attrs",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "attr",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "attrs",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "bcrypt",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "bcrypt",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "beautifulsoup4",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "bs4",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "black",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "_black_version",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "black",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "blackd",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "blackd_format",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "blib2to3",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "boto3",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "boto3",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "botocore",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "botocore",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "cachetools",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "cachetools",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "celery",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "celery",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "certifi",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "certifi",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "cffi",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "cffi",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "charset-normalizer",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "charset_normalizer",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "click",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "click",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "colorama",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "colorama",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "coverage",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "coverage",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "cryptography",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "cryptography",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "django",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "django",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "djangorestframework",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "rest_framework",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "docker",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "docker",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "fastapi",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "fastapi",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "filelock",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "filelock",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "flask",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "flask",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "frozenlist",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "frozenlist",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "gitpython",
+   "verdict": "blocked",
+   "modules": [
+    {
+     "module": "git",
+     "outcome": "blocked",
+     "findings": [
+      {
+       "kind": "env.dump",
+       "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+       "culprit": "git.cmd",
+       "action": "hide",
+       "after_import": false
+      },
+      {
+       "kind": "process",
+       "target": "git",
+       "culprit": "git.cmd",
+       "action": "block",
+       "after_import": false
+      }
+     ],
+     "detail": "ocked!\\n   {msg}\\n   {hint}\")\nImportError: \u26d4 git blocked!\n   dump of env incl. AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY (in git.cmd) + process execution (git) (in git.cmd)\n   To allow git (only if you trust it), either:\n     - set CHAIN_GUARD_ALLOW=git before starting Python, or\n     - add \"allowed_packages\": [\"git\"] to the JSON file that\n       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n       trusted for this).\n   An allowed package is not monitored; its own dependencies still are.\n   Restarting without changing this blocks it again.",
+     "monitor": {
+      "outcome": "error",
+      "findings": [
+       {
+        "kind": "env.dump",
+        "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+        "culprit": "git.cmd",
+        "action": "record",
+        "after_import": false
+       },
+       {
+        "kind": "process",
+        "target": "git",
+        "culprit": "git.cmd",
+        "action": "record",
+        "after_import": false
+       }
+      ],
+      "detail": " $PATH\n    - be set via $GIT_PYTHON_GIT_EXECUTABLE\n    - explicitly set via git.refresh(<full-path-to-git-executable>)\n\nAll git commands will error until this is rectified.\n\nThis initial message can be silenced or aggravated in the future by setting the\n$GIT_PYTHON_REFRESH environment variable. Use one of the following values:\n    - quiet|q|silence|s|silent|none|n|0: for no message or exception\n    - warn|w|warning|log|l|1: for a warning message (logging level CRITICAL, displayed by default)\n    - error|e|exception|raise|r|2: for a raised exception\n\nExample:\n    export GIT_PYTHON_REFRESH=quiet"
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "grpcio",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "grpc",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "gunicorn",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "gunicorn",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "h11",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "h11",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "httpcore",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "httpcore",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "httpx",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "httpx",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "idna",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "idna",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "itsdangerous",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "itsdangerous",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "jinja2",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "jinja2",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "joblib",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "joblib",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "jsonschema",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "jsonschema",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "kombu",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "kombu",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "kubernetes",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "kubernetes",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "lxml",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "lxml",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "markupsafe",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "markupsafe",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "matplotlib",
+   "verdict": "blocked",
+   "modules": [
+    {
+     "module": "matplotlib",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "pylab",
+     "outcome": "blocked",
+     "findings": [
+      {
+       "kind": "process",
+       "target": "fc-list",
+       "culprit": "matplotlib.font_manager",
+       "action": "block",
+       "after_import": false
+      }
+     ],
+     "detail": ", in exec_module\n    raise ImportError(f\"\u26d4 {self.fullname} blocked!\\n   {msg}\\n   {hint}\")\nImportError: \u26d4 pylab blocked!\n   process execution (fc-list) (in matplotlib.font_manager)\n   To allow matplotlib (only if you trust it), either:\n     - set CHAIN_GUARD_ALLOW=matplotlib before starting Python, or\n     - add \"allowed_packages\": [\"matplotlib\"] to the JSON file that\n       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n       trusted for this).\n   An allowed package is not monitored; its own dependencies still are.\n   Restarting without changing this blocks it again.",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [
+       {
+        "kind": "process",
+        "target": "fc-list",
+        "culprit": "matplotlib.font_manager",
+        "action": "record",
+        "after_import": false
+       }
+      ],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "multidict",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "multidict",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "mypy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "mypy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "mypyc",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "networkx",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "networkx",
+     "outcome": "passed",
+     "findings": [
+      {
+       "kind": "env.dump",
+       "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+       "culprit": "networkx.utils.backends",
+       "action": "hide",
+       "after_import": false
+      }
+     ],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [
+       {
+        "kind": "env.dump",
+        "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+        "culprit": "networkx.utils.backends",
+        "action": "record",
+        "after_import": false
+       }
+      ],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "nltk",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "nltk",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "numpy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "numpy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "openai",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "openai",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "openpyxl",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "openpyxl",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "packaging",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "packaging",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pandas",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "pandas",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "paramiko",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "paramiko",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pillow",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "PIL",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "platformdirs",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "platformdirs",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pluggy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "pluggy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "protobuf",
+   "verdict": "no-modules",
+   "modules": [],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "psutil",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "psutil",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "psycopg2-binary",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "psycopg2",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pyarrow",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "pyarrow",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pydantic",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "pydantic",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pydantic-core",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "pydantic_core",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pydantic-settings",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "pydantic_settings",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pygments",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "pygments",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pyjwt",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "jwt",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pymongo",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "bson",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "gridfs",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "pymongo",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pytest",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "_pytest",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "py",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "pytest",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "python-dateutil",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "dateutil",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "python-dotenv",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "dotenv",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pytz",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "pytz",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pyyaml",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "_yaml",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "yaml",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "redis",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "redis",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "referencing",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "referencing",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "regex",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "regex",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "requests",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "requests",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "rich",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "rich",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "ruff",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "ruff",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "s3transfer",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "s3transfer",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "scikit-learn",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "sklearn",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "scipy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "scipy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "sentry-sdk",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "sentry_sdk",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "setuptools",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "_distutils_hack",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "setuptools",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "six",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "six",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "sniffio",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "sniffio",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "soupsieve",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "soupsieve",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "sqlalchemy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "sqlalchemy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "starlette",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "starlette",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "sympy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "isympy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    },
+    {
+     "module": "sympy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "tenacity",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "tenacity",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "tiktoken",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "tiktoken",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "tqdm",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "tqdm",
+     "outcome": "passed",
+     "findings": [
+      {
+       "kind": "env.dump",
+       "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+       "culprit": "tqdm.utils",
+       "action": "hide",
+       "after_import": false
+      }
+     ],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [
+       {
+        "kind": "env.dump",
+        "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+        "culprit": "tqdm.utils",
+        "action": "record",
+        "after_import": false
+       }
+      ],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "typer",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "typer",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "typing-extensions",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "typing_extensions",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "tzdata",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "tzdata",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "urllib3",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "urllib3",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "uvicorn",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "uvicorn",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "virtualenv",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "virtualenv",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "werkzeug",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "werkzeug",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "wheel",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "wheel",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "yarl",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "yarl",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  }
+ ],
+ "typical": [
+  {
+   "sample": "aiohttp",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_aiohttp",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "alembic",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_alembic",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "anthropic",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_anthropic",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "anyio",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_anyio",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "beautifulsoup4",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_beautifulsoup4",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "black",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_black",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "boto3",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_boto3",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "botocore",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_botocore",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "celery",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_celery",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "cffi",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_cffi",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "click",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_click",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "coverage",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_coverage",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "cryptography",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_cryptography",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "django",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_django",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "djangorestframework",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_djangorestframework",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "docker",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_docker",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "fastapi",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_fastapi",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "flask",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_flask",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "gitpython",
+   "verdict": "blocked",
+   "modules": [
+    {
+     "module": "use_gitpython",
+     "outcome": "blocked",
+     "findings": [
+      {
+       "kind": "env.dump",
+       "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+       "culprit": "git.cmd",
+       "action": "hide",
+       "after_import": false
+      },
+      {
+       "kind": "process",
+       "target": "git",
+       "culprit": "git.cmd",
+       "action": "block",
+       "after_import": false
+      }
+     ],
+     "detail": " {msg}\\n   {hint}\")\nImportError: \u26d4 use_gitpython blocked!\n   dump of env incl. AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY (in git.cmd) + process execution (git) (in git.cmd)\n   To allow git (only if you trust it), either:\n     - set CHAIN_GUARD_ALLOW=git before starting Python, or\n     - add \"allowed_packages\": [\"git\"] to the JSON file that\n       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n       trusted for this).\n   An allowed package is not monitored; its own dependencies still are.\n   Restarting without changing this blocks it again.",
+     "monitor": {
+      "outcome": "error",
+      "findings": [
+       {
+        "kind": "env.dump",
+        "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+        "culprit": "git.cmd",
+        "action": "record",
+        "after_import": false
+       },
+       {
+        "kind": "process",
+        "target": "git",
+        "culprit": "git.cmd",
+        "action": "record",
+        "after_import": false
+       }
+      ],
+      "detail": " $PATH\n    - be set via $GIT_PYTHON_GIT_EXECUTABLE\n    - explicitly set via git.refresh(<full-path-to-git-executable>)\n\nAll git commands will error until this is rectified.\n\nThis initial message can be silenced or aggravated in the future by setting the\n$GIT_PYTHON_REFRESH environment variable. Use one of the following values:\n    - quiet|q|silence|s|silent|none|n|0: for no message or exception\n    - warn|w|warning|log|l|1: for a warning message (logging level CRITICAL, displayed by default)\n    - error|e|exception|raise|r|2: for a raised exception\n\nExample:\n    export GIT_PYTHON_REFRESH=quiet"
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "grpcio",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_grpcio",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "gunicorn",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_gunicorn",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "httpx",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_httpx",
+     "outcome": "passed",
+     "findings": [
+      {
+       "kind": "env.dump",
+       "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+       "culprit": "httpx._utils",
+       "action": "hide",
+       "after_import": false
+      }
+     ],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [
+       {
+        "kind": "env.dump",
+        "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+        "culprit": "httpx._utils",
+        "action": "record",
+        "after_import": false
+       }
+      ],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "jinja2",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_jinja2",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "joblib",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_joblib",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "jsonschema",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_jsonschema",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "kombu",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_kombu",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "kubernetes",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_kubernetes",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "lxml",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_lxml",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "matplotlib",
+   "verdict": "blocked",
+   "modules": [
+    {
+     "module": "use_matplotlib",
+     "outcome": "blocked",
+     "findings": [
+      {
+       "kind": "process",
+       "target": "fc-list",
+       "culprit": "matplotlib.font_manager",
+       "action": "block",
+       "after_import": false
+      }
+     ],
+     "detail": "_module\n    raise ImportError(f\"\u26d4 {self.fullname} blocked!\\n   {msg}\\n   {hint}\")\nImportError: \u26d4 use_matplotlib blocked!\n   process execution (fc-list) (in matplotlib.font_manager)\n   To allow matplotlib (only if you trust it), either:\n     - set CHAIN_GUARD_ALLOW=matplotlib before starting Python, or\n     - add \"allowed_packages\": [\"matplotlib\"] to the JSON file that\n       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n       trusted for this).\n   An allowed package is not monitored; its own dependencies still are.\n   Restarting without changing this blocks it again.",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [
+       {
+        "kind": "process",
+        "target": "fc-list",
+        "culprit": "matplotlib.font_manager",
+        "action": "record",
+        "after_import": false
+       }
+      ],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "mypy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_mypy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "networkx",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_networkx",
+     "outcome": "passed",
+     "findings": [
+      {
+       "kind": "env.dump",
+       "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+       "culprit": "networkx.utils.backends",
+       "action": "hide",
+       "after_import": false
+      }
+     ],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [
+       {
+        "kind": "env.dump",
+        "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+        "culprit": "networkx.utils.backends",
+        "action": "record",
+        "after_import": false
+       }
+      ],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "nltk",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_nltk",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "numpy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_numpy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "openai",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_openai",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "openpyxl",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_openpyxl",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "packaging",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_packaging",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pandas",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_pandas",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "paramiko",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_paramiko",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pillow",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_pillow",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "protobuf",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_protobuf",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "psutil",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_psutil",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "psycopg2-binary",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_psycopg2_binary",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pyarrow",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_pyarrow",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pydantic",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_pydantic",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pydantic-settings",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_pydantic_settings",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pygments",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_pygments",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pyjwt",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_pyjwt",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pymongo",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_pymongo",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "pytest",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_pytest",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "python-dateutil",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_python_dateutil",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "python-dotenv",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_python_dotenv",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "redis",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_redis",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "requests",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_requests",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "rich",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_rich",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "ruff",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_ruff",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "scikit-learn",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_scikit_learn",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "scipy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_scipy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "sentry-sdk",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_sentry_sdk",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "setuptools",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_setuptools",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "sqlalchemy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_sqlalchemy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "starlette",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_starlette",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "sympy",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_sympy",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "tiktoken",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_tiktoken",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "tqdm",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_tqdm",
+     "outcome": "passed",
+     "findings": [
+      {
+       "kind": "env.dump",
+       "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+       "culprit": "tqdm.utils",
+       "action": "hide",
+       "after_import": false
+      }
+     ],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [
+       {
+        "kind": "env.dump",
+        "target": "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY",
+        "culprit": "tqdm.utils",
+        "action": "record",
+        "after_import": false
+       }
+      ],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "typer",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_typer",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "urllib3",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_urllib3",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "uvicorn",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_uvicorn",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "virtualenv",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_virtualenv",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "werkzeug",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_werkzeug",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  },
+  {
+   "sample": "wheel",
+   "verdict": "passed",
+   "modules": [
+    {
+     "module": "use_wheel",
+     "outcome": "passed",
+     "findings": [],
+     "detail": "",
+     "monitor": {
+      "outcome": "passed",
+      "findings": [],
+      "detail": ""
+     }
+    }
+   ],
+   "label": "clean",
+   "trigger": null
+  }
+ ]
+}
