@@ -466,10 +466,75 @@ def _watch_thread_starts(hook):
 				setattr(threading, "_" + name, wrapped)
 
 
+class _Window:
+	"""The check of one outermost import: what it loaded and what was found. Open while
+	the package and everything it imports are being executed."""
+	__slots__ = ("hook", "package", "thread", "loaded", "blocked", "culprits", "recorded", "dumped")
+
+	def __init__(self, hook, package):
+		self.hook = hook
+		self.package = package                # the module being imported
+		self.thread = threading.get_ident()   # the importing thread
+		self.loaded = set()    # modules that started executing in this window
+		# tuples, so that a package cannot clear them
+		self.blocked = ()      # findings the policy blocked
+		self.culprits = ()     # modules whose code triggered a blocked finding
+		self.recorded = ()     # (finding, action) of findings that do not fail the import
+		self.dumped = set()    # (culprit, variable) already reported as part of a dump
+
+	def __setattr__(self, name, value):
+		"""Like the hook, changed by the guard's own code only."""
+		if sys._getframe(1).f_globals is not globals():
+			self.hook.refuse_change(f"window ({name})")
+		super().__setattr__(name, value)
+
+	def culprit_module(self):
+		"""The module of this window whose code is running right now: the innermost
+		stack frame that belongs to a module first executed inside the window. A
+		library that was loaded (and checked) earlier is only a tool the chain
+		called, so it is never blamed. Falls back to the module being imported."""
+		frame = sys._getframe(1)
+		while frame is not None:
+			name = frame.f_globals.get("__name__")
+			if name in self.loaded:
+				return name
+			frame = frame.f_back
+		return self.package
+
+	def caller_allowed(self):
+		"""True when the code doing this is an allowed package: the innermost frame
+		that belongs to either an allowed module or a module of this window decides
+		(so an allowed settings module is fine, but the package that imports it is
+		not excused)."""
+		frame = sys._getframe(1)
+		while frame is not None:
+			name = frame.f_globals.get("__name__")
+			if name in self.loaded:
+				return False
+			if self.hook.policy.is_allowed_package(name):
+				return True
+			frame = frame.f_back
+		return False
+
+	def note(self, event, finding, action):
+		"""Record a finding once, naming the module that caused it when that is not
+		the module being imported (a dependency, or a thread's target). True if new."""
+		if action == rules.BLOCK and event.culprit not in self.culprits:
+			self.culprits += (event.culprit,)
+		if event.culprit != self.package:
+			finding += f" (in {event.culprit})"
+		if finding in (self.blocked if action == rules.BLOCK else [f for f, _ in self.recorded]):
+			return False
+		if action == rules.BLOCK:
+			self.blocked += (finding,)
+		else:
+			self.recorded += ((finding, action),)
+		return True
+
+
 class _ThreadMark(NamedTuple):
-	package: str   # the import that started the thread
-	culprit: str   # the module that started it
-	modules: set   # all modules of that import
+	window: _Window  # the import that started the thread
+	culprit: str     # the module that started it
 
 
 class SafeLoader:
@@ -494,19 +559,14 @@ class SafeLoader:
 		self.hook.exec_depth += 1
 
 		if is_top_level:
-			self.hook.window_thread = threading.get_ident()
-			self.hook.detected_in_chain = ()
-			self.hook.culprits = ()
-			self.hook.recorded = ()
-			self.hook.dumped = set()
 			import_error = None
-			self.hook.loaded_in_window = set()
-			self.hook.top_level_module = self.fullname  # the window is open from here on
+			self.hook.window = window = _Window(self.hook, self.fullname)  # open from here on
 			_write(f"🔍 Checking: {self.fullname}")
 			# Применяем патчи (файлы ловит аудит-событие `open`, см. audit_hook)
 			self.hook.guard_environ()
 
-		self.hook.loaded_in_window.add(self.fullname)
+		if self.hook.window is not None:
+			self.hook.window.loaded.add(self.fullname)
 
 		try:
 			# Делегируем реальную загрузку модулю Python
@@ -519,24 +579,23 @@ class SafeLoader:
 			self.hook.exec_depth -= 1
 			if is_top_level:
 				self.hook.keep_in_front()
-				self.hook.top_level_module = None
-				self.hook.window_thread = None
+				self.hook.window = None
 				# Откатываем патчи
 				self.hook.release_environ(window_end=True)
-				self.hook.log_import(self.fullname, import_error)
+				self.hook.log_import(window, import_error)
 
 				# Если поймали малварь — выбрасываем исключение
-				if self.hook.detected_in_chain:
-					msg = " + ".join(tuple(f for f, _ in self.hook.recorded) + self.hook.detected_in_chain)
-					hint = _allow_hint(c.partition(".")[0] for c in (self.hook.culprits or [self.fullname]))
-					self.hook.quarantine(self.fullname, msg)
+				if window.blocked:
+					msg = " + ".join(tuple(f for f, _ in window.recorded) + window.blocked)
+					hint = _allow_hint(c.partition(".")[0] for c in (window.culprits or [self.fullname]))
+					self.hook.quarantine(window, msg)
 					_write("   ⛔ blocked\n")
 					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}\n   {hint}")
-				elif self.hook.recorded and self.hook.policy.mode == rules.ENFORCE:
-					_write("   ✅ Safe\n" + "".join(f"   - {f}: {_OUTCOMES[action]}\n" for f, action in self.hook.recorded))
-				elif self.hook.recorded:
-					_write(f"   👁 {len(self.hook.recorded)} finding(s), not blocked (monitor mode)\n"
-						   + "".join(f"   - {f}\n" for f, _ in self.hook.recorded))
+				elif window.recorded and self.hook.policy.mode == rules.ENFORCE:
+					_write("   ✅ Safe\n" + "".join(f"   - {f}: {_OUTCOMES[action]}\n" for f, action in window.recorded))
+				elif window.recorded:
+					_write(f"   👁 {len(window.recorded)} finding(s), not blocked (monitor mode)\n"
+						   + "".join(f"   - {f}\n" for f, _ in window.recorded))
 				else:
 					_write("   ✅ Safe\n")
 
@@ -546,15 +605,8 @@ class SafeImportHook:
 		self.policy = policy
 		self.log = log         # JsonLog or None
 		self.exec_depth = 0
-		self.top_level_module = None
-		# tuples, so that a package cannot clear them
-		self.detected_in_chain = ()  # findings the policy blocked in the current window
-		self.culprits = ()     # modules whose code triggered a blocked finding
-		self.recorded = ()     # (finding, action) of findings that do not fail the import
-		self.dumped = set()    # (culprit, variable) already reported as part of a dump
-		self.loaded_in_window = set()  # modules that started executing in the current window
+		self.window = None     # the _Window that is open, if any
 		self.quarantined = {}  # name -> reason; refused for the rest of the process
-		self.window_thread = None      # ident of the importing thread
 		self.package_threads = 0       # marked threads alive, see _watch_thread_starts
 		self.late_reported = frozenset()
 		self._thread = threading.local()
@@ -562,13 +614,16 @@ class SafeImportHook:
 		self._environ_slots = {}       # (module, attribute) -> (original, proxy) while guarded
 
 	def __setattr__(self, name, value):
-		"""Only the guard's own code may change the hook: `hook.top_level_module = None`
-		in a package would otherwise switch the guard off."""
+		"""Only the guard's own code may change the hook: `hook.window = None` in a
+		package would otherwise switch the guard off."""
 		if sys._getframe(1).f_globals is not globals():
-			if self.watching():
-				self.report(rules.GUARD_MODIFY, f"import hook ({name})", "change the import hook of the guard")
-			raise AttributeError("the import hook of the guard cannot be changed")
+			self.refuse_change(f"import hook ({name})")
 		super().__setattr__(name, value)
+
+	def refuse_change(self, what):
+		if self.watching():
+			self.report(rules.GUARD_MODIFY, what, "change the import hook of the guard")
+		raise AttributeError("the import hook of the guard cannot be changed")
 
 	def keep_in_front(self):
 		"""Undo what a package did to sys.meta_path. Putting a finder first is
@@ -578,36 +633,34 @@ class SafeImportHook:
 		if not sys.meta_path or sys.meta_path[0] is not self:
 			sys.meta_path[:] = [self] + [finder for finder in sys.meta_path if finder is not self]
 
-	def in_window(self):
-		"""True while a package is being imported, for the importing thread and the
-		threads started by the package. Those are known by their mark, not by ident:
-		the ident of a finished thread is given to a new one."""
-		if self.top_level_module is None:
-			return False
-		mark = getattr(self._thread, "mark", None)
-		return (threading.get_ident() == self.window_thread
-				or (mark is not None and mark.modules is self.loaded_in_window))
+	def current_window(self):
+		"""The open window that what the current thread does belongs to, or None. That is
+		the importing thread and the threads started by the package. Those are known by
+		their mark, not by ident: the ident of a finished thread is given to a new one."""
+		window = self.window
+		if window is not None:
+			mark = getattr(self._thread, "mark", None)
+			if threading.get_ident() == window.thread or (mark is not None and mark.window is window):
+				return window
+		return None
 
 	def late_mark(self):
 		"""The mark of a package thread that outlived its import, or None. During the
 		import itself, and while the thread imports something, the usual rules apply."""
-		mark = getattr(self._thread, "mark", None)
-		if mark is not None and self.top_level_module is not None and (
-				mark.modules is self.loaded_in_window or threading.get_ident() == self.window_thread):
-			return None
-		return mark
+		return getattr(self._thread, "mark", None) if self.current_window() is None else None
 
 	def watching(self):
 		"""True if what the current thread does is a package's doing."""
-		return self.late_mark() is not None or self.in_window()
+		return self.current_window() is not None or self.late_mark() is not None
 
 	def mark_for_new_thread(self):
 		"""The mark for a thread the current code is about to start, or None."""
+		window = self.current_window()
+		if window is not None:
+			return None if window.caller_allowed() else _ThreadMark(window, window.culprit_module())
 		mark = self.late_mark()
-		if mark is not None:
-			return None if self._late_culprit(mark)[1] else mark
-		if self.in_window() and not self.caller_allowed():
-			return _ThreadMark(self.top_level_module, self._culprit_module(), self.loaded_in_window)
+		if mark is not None and not self._late_culprit(mark)[1]:
+			return mark
 		return None
 
 	def thread_starts(self):
@@ -639,7 +692,7 @@ class SafeImportHook:
 		"""Put the originals back, unless a window is open or package threads are alive:
 		they must keep seeing the proxies, which let everybody else through."""
 		with self._lock:
-			if self.top_level_module is not None:
+			if self.window is not None:
 				return
 			for (module, name), (original, proxy) in list(self._environ_slots.items()):
 				# at the end of a window, whatever the package put there is undone
@@ -652,7 +705,7 @@ class SafeImportHook:
 		"""(module, trusted) for what a marked thread is doing. It is trusted if an
 		allowed package does it, or if no module of the package is on the stack but the
 		application's code is: its task runs on a pool the package created."""
-		packages = {name.partition(".")[0] for name in mark.modules}
+		packages = {name.partition(".")[0] for name in mark.window.loaded}
 		foreign = False
 		frame = sys._getframe(1)
 		while frame is not None:
@@ -670,66 +723,39 @@ class SafeImportHook:
 			frame = frame.f_back
 		return mark.culprit, foreign
 
-	def _culprit_module(self):
-		"""The module of this import window whose code is running right now: the
-		innermost stack frame that belongs to a module first executed inside the
-		window. A library that was loaded (and checked) earlier is only a tool the
-		chain called, so it is never blamed. Falls back to the module being imported."""
-		frame = sys._getframe(1)
-		while frame is not None:
-			name = frame.f_globals.get("__name__")
-			if name in self.loaded_in_window:
-				return name
-			frame = frame.f_back
-		return self.top_level_module
-
-	def caller_allowed(self):
-		"""True when the code doing this is an allowed package: the innermost frame
-		that belongs to either an allowed module or a module of the current window
-		decides (so an allowed settings module is fine, but the package that imports
-		it is not excused)."""
-		frame = sys._getframe(1)
-		while frame is not None:
-			name = frame.f_globals.get("__name__")
-			if name in self.loaded_in_window:
-				return False
-			if self.policy.is_allowed_package(name):
-				return True
-			frame = frame.f_back
-		return False
-
-	def _event(self, kind, target):
-		mark = self.late_mark()
-		if mark is not None:
-			return rules.Event(kind, str(target), *self._late_culprit(mark), late=True)
-		return rules.Event(kind, str(target), self._culprit_module(), self.caller_allowed())
+	def _event(self, kind, target, window):
+		if window is None:
+			return rules.Event(kind, str(target), *self._late_culprit(self._thread.mark), late=True)
+		return rules.Event(kind, str(target), window.culprit_module(), window.caller_allowed())
 
 	def would_refuse(self, kind, target):
 		"""The policy's answer without recording anything."""
-		return rules.refuses(self.policy.decide(self._event(kind, target)))
+		return rules.refuses(self.policy.decide(self._event(kind, target, self.current_window())))
 
 	def report(self, kind, target, finding):
 		"""Hand something a package did to the policy and record it if it is a
 		finding. True if the operation must be refused."""
-		event = self._event(kind, target)
+		window = self.current_window()
+		event = self._event(kind, target, window)
 		action = self.policy.decide(event)
 		if action == rules.ALLOW:
 			return False
 		if action == rules.RECORD:
 			# A dump that is let through reads every variable one by one: one finding.
+			dumped = (window or self._thread.mark.window).dumped
 			if kind == rules.ENV_DUMP:
-				self.dumped.update((event.culprit, name) for name in target.split(", "))
-			elif kind == rules.ENV_READ and (event.culprit, target) in self.dumped:
+				dumped.update((event.culprit, name) for name in target.split(", "))
+			elif kind == rules.ENV_READ and (event.culprit, target) in dumped:
 				return False
 		if event.late:
 			self._note_late(event, finding, action)
-		else:
-			self._note(event, finding, action)
+		elif window.note(event, finding, action):
+			self._log_finding(window.package, event, action)
 		return rules.refuses(action)
 
 	def _note_late(self, event, finding, action):
 		"""The import is over and cannot fail any more: tell the user, once."""
-		package = self._thread.mark.package
+		package = self._thread.mark.window.package
 		key = (package, event.culprit, finding)
 		with self._lock:
 			if key in self.late_reported:
@@ -747,37 +773,22 @@ class SafeImportHook:
 			self.log.write("finding", **{"import": imported}, culprit=event.culprit, kind=event.kind,
 						   target=event.target, action=action, after_import=event.late)
 
-	def _note(self, event, finding, action):
-		"""Record a finding once, naming the module that caused it when that is not
-		the module being imported (a dependency, or a thread's target)."""
-		if action == rules.BLOCK and event.culprit not in self.culprits:
-			self.culprits += (event.culprit,)
-		if event.culprit != self.top_level_module:
-			finding += f" (in {event.culprit})"
-		known = self.detected_in_chain if action == rules.BLOCK else [f for f, _ in self.recorded]
-		if finding not in known:
-			if action == rules.BLOCK:
-				self.detected_in_chain += (finding,)
-			else:
-				self.recorded += ((finding, action),)
-			self._log_finding(self.top_level_module, event, action)
-
-	def log_import(self, name, error):
+	def log_import(self, window, error):
 		if self.log:
-			self.log.write("import", **{"import": name}, error=error,
-						   result=("blocked" if self.detected_in_chain else
-								   "recorded" if self.recorded else "clean"),
-						   findings=len(self.detected_in_chain) + len(self.recorded))
+			self.log.write("import", **{"import": window.package}, error=error,
+						   result=("blocked" if window.blocked else
+								   "recorded" if window.recorded else "clean"),
+						   findings=len(window.blocked) + len(window.recorded))
 
-	def quarantine(self, blocked_import, summary):
+	def quarantine(self, window, summary):
 		"""Roll back a blocked import: drop the culprits and the blocked module from
 		sys.modules and refuse to import them again in this process. Harmless
 		dependencies pulled in on the way stay loaded (re-importing, e.g., a C
 		extension is unsafe)."""
-		names = set(self.culprits) | {blocked_import}
-		hint = _allow_hint(c.partition(".")[0] for c in (self.culprits or [blocked_import]))
+		names = set(window.culprits) | {window.package}
+		hint = _allow_hint(c.partition(".")[0] for c in (window.culprits or [window.package]))
 		for name in names:
-			self.quarantined[name] = (f"the import of {blocked_import} was blocked ({summary})", hint)
+			self.quarantined[name] = (f"the import of {window.package} was blocked ({summary})", hint)
 		_purge_modules(names)
 
 	def _check(self, kind, target, finding, message):
@@ -786,7 +797,7 @@ class SafeImportHook:
 			raise PermissionError(message)
 
 	def audit_hook(self, event, args):
-		if self.top_level_module is None and not self.package_threads:  # the common case, fast
+		if self.window is None and not self.package_threads:  # the common case, fast
 			return
 		# The application's own threads are not restricted; the importing thread and
 		# the threads the package started are, the latter also after the import.

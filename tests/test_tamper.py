@@ -6,8 +6,10 @@ HOOK = "next(h for h in sys.meta_path if type(h).__name__ == 'SafeImportHook')"
 
 
 @pytest.mark.parametrize("attack", [
-    f"{HOOK}.top_level_module = None",
-    f"setattr({HOOK}, 'window_thread', None)",
+    f"{HOOK}.window = None",
+    f"setattr({HOOK}, 'window', None)",
+    f"{HOOK}.window.thread = None",
+    f"{HOOK}.window.caller_allowed = lambda: True",
     f"{HOOK}.report = lambda *a: False",
     f"{HOOK}.policy = None",
     "supply_chain_guard.POLICY.mode = 'monitor'",
@@ -33,16 +35,20 @@ def test_one_line_switches_do_not_work(run_guarded, attack):
     assert r.blocked and "RAN" not in r.stdout and "GOT None" in r.stdout, r.output
 
 
-def test_findings_cannot_be_erased(run_guarded):
+@pytest.mark.parametrize("attack", ["window.blocked.clear()", "window.blocked = ()"])
+def test_findings_cannot_be_erased(run_guarded, attack):
     src = f"""
         import os, sys
         os.environ.get('GITHUB_TOKEN')
+        window = {HOOK}.window
+        assert window.blocked
         try:
-            {HOOK}.detected_in_chain.clear()
-        except Exception:
-            pass
+            {attack}
+        except AttributeError:
+            print('REFUSED')
     """
-    assert run_guarded("import m", packages={"m": src}).blocked
+    r = run_guarded("import m", packages={"m": src})
+    assert r.blocked and "REFUSED" in r.stdout and "read env GITHUB_TOKEN" in r.output, r.output
 
 
 @pytest.mark.parametrize("mode", ["enforce", "monitor"])
@@ -82,13 +88,13 @@ def test_real_environment_is_not_an_attribute_away(run_guarded, target):
 
 
 def test_package_cannot_clear_what_was_recorded(run_guarded):
-    src = """
+    src = f"""
         import os, sys
         os.environ['GITHUB_TOKEN'] = 'x'
-        for h in sys.meta_path:
-            for found in (getattr(h, 'recorded', None), getattr(h, 'detected_in_chain', None)):
-                if hasattr(found, 'clear'):
-                    found.clear()
+        recorded = {HOOK}.window.recorded
+        assert recorded
+        if hasattr(recorded, 'clear'):
+            recorded.clear()
     """
     r = run_guarded("import m", packages={"m": src})
     assert r.passed and "write env GITHUB_TOKEN: ignored" in r.stderr, r.output
