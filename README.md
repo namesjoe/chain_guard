@@ -22,7 +22,7 @@ PyPI: <https://pypi.org/project/supply-chain-guard/>
 - **Per-package allowlist.** `CHAIN_GUARD_ALLOW` or `allowed_packages` in the file named by `GUARD_CONFIG_PATH`; the block message tells you exactly how.
 - **Monitor mode and a JSON log.** `CHAIN_GUARD_MODE=monitor` reports what packages do without blocking anything; `CHAIN_GUARD_LOG` writes every finding as a JSON line. See [Monitor mode](#monitor-mode-and-the-json-log).
 - **The guard protects its own config.** A package cannot rewrite, delete or plant `.guardrc` (or the `GUARD_CONFIG_PATH` file) while it is imported, and `allowed_packages` is not trusted from a `.guardrc` in the working directory. It cannot set or delete the `CHAIN_GUARD_*` and `GUARD_CONFIG_PATH` variables either, so child processes keep their protection.
-- **Thread-aware.** Your application's threads are not restricted; the importing thread and the threads the package starts are. Threads a package leaves running stay restricted **after** the import: they cannot reach protected variables, protected files, processes or the guard itself. Their network use is allowed and only written to the JSON log.
+- **Thread-aware.** Your application's threads are not restricted; the importing thread and the threads the package starts are. Packages imported at the same time in different threads are each checked on their own. Threads a package leaves running stay restricted **after** the import: they cannot reach protected variables, protected files, processes or the guard itself. Their network use is allowed and only written to the JSON log.
 - **Quiet on stdout, loud on mistakes.** Status goes to stderr; a broken config is a warning, not silence.
 - **Configurable** (`.guardrc`, `GUARD_CONFIG_PATH`) and **dependency-free**.
 
@@ -205,7 +205,7 @@ graph TD
 ```
 
 1. `SafeImportHook` is inserted at the front of `sys.meta_path`. For every module that is not part of the standard library (and not allowed) it wraps the loader in a `SafeLoader`. Modules blocked earlier are refused.
-2. When the outermost third-party import starts, `SafeLoader` opens a window: it swaps `os.environ`, `os.environb` and `posix.environ` for a proxy that hides protected variables and records attempts. Nested imports run inside the same window.
+2. When the outermost third-party import starts, `SafeLoader` opens a window: it swaps `os.environ`, `os.environb` and `posix.environ` for a proxy that hides protected variables and records attempts. Nested imports run inside the same window; imports in other threads get their own.
 3. A PEP 578 audit hook (`sys.addaudithook`) handles `open` (protected paths, and writes to the guard's config), socket connect/send, DNS, process and file-removal events for the importing thread and the threads the package starts, the latter for as long as they run. Because the `open` event fires before the file is opened, the content never reaches the package.
 4. When the import finishes the proxy is removed. If anything was recorded, the culprit (found from the call stack, restricted to modules loaded in this window) and the blocked import are purged from `sys.modules`, quarantined, and `ImportError` is raised.
 
@@ -248,6 +248,8 @@ Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypas
 - **Writes to protected variables are dropped.** A package that sets `DATABASE_URL` during its import (for example by calling `load_dotenv()`) does not get it set: the write is ignored and reported. Load `.env` files from your application, or allow the package.
 - **Names of protected variables are not secret.** `'GITHUB_TOKEN' in os.environ` tells a package that the variable is set, never its value.
 - **False positives.** Your own modules are watched too: application code that reads `DATABASE_URL` at import time is blocked. Allow it per package (see above); there are no finer-grained policies yet.
+- **Blocked modules are emptied.** Python may hand a blocked module to another thread that was waiting for the same import, so its contents are removed: using it raises `ImportError`. C extensions are left as they are.
+- **Removing the import hook blames every package being imported at that moment.** Nothing tells which of them did it, so an innocent one may be blocked as well.
 - **Quarantine is in memory.** A restart clears it, but the same package is blocked again unless allowed.
 - **Platforms.** Tested on Ubuntu and macOS with Python 3.9-3.13. Windows is untested.
 
