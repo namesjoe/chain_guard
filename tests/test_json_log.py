@@ -134,3 +134,14 @@ def test_no_log_by_default(run_guarded, tmp_path):
     before = set(os.listdir(tmp_path)) | {"pkgs", "home"}
     run_guarded("import m", packages={"m": "X = 1"})
     assert set(os.listdir(tmp_path)) <= before
+
+
+def test_ignored_write_and_presence_check_are_logged(run_guarded, log):
+    src = "import os; 'DATABASE_URL' in os.environ; os.environ['DATABASE_URL'] = 'new-secret'"
+    r = run_guarded("import m", packages={"m": src}, env={"CHAIN_GUARD_LOG": str(log)})
+    assert r.returncode == 0, r.output
+    _, check, write, result = _records(log)
+    assert (check["kind"], check["target"], check["action"]) == ("env.exists", "DATABASE_URL", "record")
+    assert (write["kind"], write["target"], write["action"]) == ("env.write", "DATABASE_URL", "ignore")
+    assert (result["result"], result["findings"]) == ("recorded", 2)
+    assert "new-secret" not in log.read_text()

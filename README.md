@@ -14,7 +14,7 @@ PyPI: <https://pypi.org/project/supply-chain-guard/>
 
 ## Features
 
-- **Secret environment variables are hidden, not just logged.** While a third-party package is being imported, `os.environ` (and `os.environb`, the raw `posix.environ`) is replaced by a proxy that hides the protected variables (for example `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `DATABASE_URL`) from `os.environ[...]`, `.get()`, `os.getenv`, `in`, `.items()`, `.copy()` and iteration. The package never receives the value. Asking for a protected variable by name blocks the import; walking the whole environment, as many ordinary libraries do, only leaves the protected variables out and is reported.
+- **Secret environment variables are hidden, not just logged.** While a third-party package is being imported, `os.environ` (and `os.environb`, the raw `posix.environ`) is replaced by a proxy that hides the protected variables (for example `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `DATABASE_URL`) from `os.environ[...]`, `.get()`, `os.getenv`, `.items()`, `.copy()` and iteration. The package never receives the value. Asking for a protected variable by name blocks the import; walking the whole environment, as many ordinary libraries do, only leaves the protected variables out and is reported. Setting a protected variable or checking for it with `in`, as `python-dotenv` does, does not block either: the write is ignored, the check is answered, both are reported.
 - **Sensitive files are blocked before they are read.** Opening a protected path (`~/.ssh`, `~/.aws`, `~/.kube`, `/proc/self/environ`, ...) through `open`, `pathlib`, `io.open`, `os.open` or `shutil` raises `PermissionError` from the `open` audit event, before the file is opened. Paths are compared after `realpath`, so `chdir`, symlinks and `..` do not help. Moving, hard-linking, deleting or listing a protected path and opening it with `sqlite3.connect` are blocked too.
 - **Network and processes are blocked during import.** `socket.connect`, `sendto`/`sendmsg` (UDP), forward DNS lookups (`getaddrinfo`, `gethostbyname`), `os.system`, `subprocess`, `multiprocessing`, `exec*`, `spawn`, `fork` and `forkpty`. Looking up C functions that would go around the guard (`getenv`, `open`, `system`, ...) through `ctypes` is blocked as well.
 - **Dependency chains and culprit naming.** Imports triggered by the package happen inside the same watched window. The message names the package whose code did it, not just the one you imported. Only modules loaded in that window can be blamed, so a malicious package cannot frame a library that was already loaded.
@@ -174,7 +174,7 @@ The log gets one JSON object per line. A finding is written before the package g
 ```
 
 - `type`: `start` (once per process), `finding`, `import` (when an outermost import ends).
-- `kind`: `env.read`, `env.dump`, `env.write`, `env.delete`, `file.open`, `file.list`, `file.change`, `guard.modify`, `process`, `native` (a C function through `ctypes`), `net.connect`, `net.send`, `net.dns`. `action`: `block`, `hide` (an environment dump without the protected variables) or `record`. `after_import` is true for a finding in a thread the package left running. `result`: `clean`, `recorded` (findings, but the import went on) or `blocked`.
+- `kind`: `env.read`, `env.dump`, `env.exists`, `env.write`, `env.delete`, `file.open`, `file.list`, `file.change`, `guard.modify`, `process`, `native` (a C function through `ctypes`), `net.connect`, `net.send`, `net.dns`. `action`: `block`, `hide` (an environment dump without the protected variables), `ignore` (a dropped write to a protected variable) or `record`. `after_import` is true for a finding in a thread the package left running. `result`: `clean`, `recorded` (findings, but the import went on) or `blocked`.
 - Values of variables and contents of files are never logged, but targets are: paths, host names, and the full command line of `os.system`. The file is created readable by its owner only.
 
 ## What happens on detection
@@ -188,7 +188,7 @@ ImportError: ⛔ malware_pkg blocked!
    To allow malware_pkg (only if you trust it), either: ...
 ```
 
-Packages that do none of this are reported as `✅ Safe`. If a package walked the whole environment, the line below it lists the protected variables that were hidden. All guard messages are written to **stderr**, so stdout stays clean for programs that use it as a data channel. If stderr is closed or missing, the guard stays silent instead of failing.
+Packages that do none of this are reported as `✅ Safe`. If a package walked the whole environment, the line below it lists the protected variables that were hidden; ignored writes and presence checks are listed the same way. All guard messages are written to **stderr**, so stdout stays clean for programs that use it as a data channel. If stderr is closed or missing, the guard stays silent instead of failing.
 
 ## How it works
 
@@ -245,7 +245,8 @@ Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypas
 - **Changes after the import.** A package can also edit `.guardrc` after import, outside the window.
 - **Weak spots in file matching.** `blocked_paths` match as substrings (a directory like `.sshfoo` also matches); SQL `ATTACH` opens a second SQLite file unseen (`test_sqlite_attach`).
 - **Benign dependencies stay loaded.** After a block, the culprit and the blocked import are removed, but unrelated dependencies they imported remain (re-importing a C extension such as numpy is unsafe).
-- **Writing to a protected variable blocks the import.** `os.environ['DATABASE_URL'] = ...` by a package (as `python-dotenv` does) is treated as a finding; the write itself is ignored.
+- **Writes to protected variables are dropped.** A package that sets `DATABASE_URL` during its import (for example by calling `load_dotenv()`) does not get it set: the write is ignored and reported. Load `.env` files from your application, or allow the package.
+- **Names of protected variables are not secret.** `'GITHUB_TOKEN' in os.environ` tells a package that the variable is set, never its value.
 - **False positives.** Your own modules are watched too: application code that reads `DATABASE_URL` at import time is blocked. Allow it per package (see above); there are no finer-grained policies yet.
 - **Quarantine is in memory.** A restart clears it, but the same package is blocked again unless allowed.
 - **Platforms.** Tested on Ubuntu and macOS with Python 3.9-3.13. Windows is untested.

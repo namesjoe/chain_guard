@@ -53,6 +53,13 @@ def test_late_dump_hides_the_secrets(run_guarded):
     assert "DUMP" in r.stdout and "HOME" in r.stdout and "GITHUB_TOKEN" not in r.stdout, r.output
 
 
+def test_late_write_is_ignored_and_presence_check_is_quiet(run_guarded):
+    r = run_guarded(APP + "\n    import os; print('AFTER', os.environ['GITHUB_TOKEN'])",
+                    packages=_late("print('SET', 'AWS_SECRET_ACCESS_KEY' in os.environ); os.environ['GITHUB_TOKEN'] = 'x'"))
+    assert "SET True" in r.stdout and "AFTER fake-github-token" in r.stdout, r.output
+    assert "write env GITHUB_TOKEN: ignored" in r.stderr and "check for env" not in r.stderr, r.stderr
+
+
 @pytest.mark.parametrize("start", [
     "threading.Timer(0, work).start()",
     "_thread.start_new_thread(work, ())",
