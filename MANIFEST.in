@@ -4,3 +4,4 @@
 include LICENSE README.md supply_chain_guard.pth
 recursive-include tests *.py
 recursive-include test_packages *.py
+include benchmarks/run_sample.py benchmarks/labels_fixtures.json
