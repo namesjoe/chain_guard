@@ -244,6 +244,7 @@ Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypas
 - **A refusal after the import cannot fail the import.** The operation is refused inside the thread (`PermissionError` or `KeyError`) and reported on stderr; the package stays loaded. If a package's thread runs your callback in its own loop, the callback is restricted too: allow the package.
 - **Changes after the import.** A package can also edit `.guardrc` after import, outside the window.
 - **Weak spots in file matching.** `blocked_paths` match as substrings (a directory like `.sshfoo` also matches); SQL `ATTACH` opens a second SQLite file unseen (`test_sqlite_attach`).
+- **Popular packages that run a program on import are blocked.** Of 100 popular PyPI packages (`benchmarks/popular/`, Python 3.12 on Linux, import only), two are blocked: GitPython runs `git` on import, and `matplotlib.pyplot` runs `fc-list` on its first import, while there is no font cache. Use `CHAIN_GUARD_ALLOW=git` or `CHAIN_GUARD_ALLOW=matplotlib`.
 - **Benign dependencies stay loaded.** After a block, the culprit and the blocked import are removed, but unrelated dependencies they imported remain (re-importing a C extension such as numpy is unsafe).
 - **Writes to protected variables are dropped.** A package that sets `DATABASE_URL` during its import (for example by calling `load_dotenv()`) does not get it set: the write is ignored and reported. Load `.env` files from your application, or allow the package.
 - **Names of protected variables are not secret.** `'GITHUB_TOKEN' in os.environ` tells a package that the variable is set, never its value.
@@ -258,7 +259,7 @@ Planned work, in rough priority order:
 1. Per-package capability policies (allow only a given variable, path or host per package, not the whole guard).
 2. An OS-level export of the rules (seccomp/Landlock/egress filter) for native code.
 3. A pre-install scanner for sdist/wheel artifacts that does not execute code: build-hook analysis, binary and high-entropy files, and a comparison of release artifacts with the source repository tag.
-4. A benchmark on malicious-package datasets and popular clean packages.
+4. A benchmark on malicious-package datasets (popular clean packages: `benchmarks/popular/`).
 
 ## Development
 
