@@ -279,7 +279,7 @@ pytest
   pip install . && cd /tmp && python /path/to/repo/tests/e2e_installed.py
   ```
 
-- CI runs the suite on Ubuntu and macOS with Python 3.9-3.13, and on the Ubuntu system Python (`dist-packages` layout). It smoke-tests the installed package and runs `tests/e2e_installed.py` against the pip-installed copy, both in a regular environment and in the `dist-packages` layout. Windows is not tested.
+- CI runs the suite on Ubuntu with Python 3.9-3.13, and on the Ubuntu system Python (`dist-packages` layout). macOS is checked locally with `scripts/crosscheck.sh`, not in CI. It smoke-tests the installed package and runs `tests/e2e_installed.py` against the pip-installed copy, both in a regular environment and in the `dist-packages` layout. Windows is not tested.
 
 ## Motivation
 
