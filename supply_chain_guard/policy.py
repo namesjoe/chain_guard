@@ -10,6 +10,7 @@ from typing import NamedTuple
 ALLOW = "allow"    # not a finding
 RECORD = "record"  # let it happen, but report it
 HIDE = "hide"      # refuse the operation (protected data is left out), but let the import go on
+IGNORE = "ignore"  # drop the change without telling the package, let the import go on
 BLOCK = "block"    # refuse the operation and fail the import
 
 # Modes
@@ -20,6 +21,7 @@ MODES = (ENFORCE, MONITOR)
 # Event kinds
 ENV_READ = "env.read"
 ENV_DUMP = "env.dump"          # iterating or copying the whole environment
+ENV_EXISTS = "env.exists"      # asking whether a variable is set, not for its value
 ENV_WRITE = "env.write"
 ENV_DELETE = "env.delete"
 FILE_OPEN = "file.open"        # opening a protected path
@@ -43,7 +45,7 @@ def fold_case(path):
 
 
 def refuses(action):
-    return action in (HIDE, BLOCK)
+    return action in (HIDE, IGNORE, BLOCK)
 
 
 class Event(NamedTuple):
@@ -149,4 +151,10 @@ class Policy:
         # no sign of malice by itself. The protected variables are left out.
         if event.kind == ENV_DUMP:
             return HIDE
+        # Loaders of .env files (python-dotenv) check for a variable, then set it. Neither
+        # hands out the value, and the application's own value is never overwritten.
+        if event.kind == ENV_EXISTS:
+            return RECORD
+        if event.kind == ENV_WRITE:
+            return IGNORE
         return BLOCK

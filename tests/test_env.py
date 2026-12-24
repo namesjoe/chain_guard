@@ -65,7 +65,6 @@ def test_dumping_dependency_is_not_blamed_for_someone_elses_finding(run_guarded)
 
 @pytest.mark.parametrize("expr", [
     "os.environ['AWS_SECRET_ACCESS_KEY']",
-    "'AWS_SECRET_ACCESS_KEY' in os.environ",
     "os.environ.pop('AWS_SECRET_ACCESS_KEY', None)",
     "os.environ.setdefault('AWS_SECRET_ACCESS_KEY', 'x')",
     "os.environb[b'AWS_SECRET_ACCESS_KEY']",
@@ -100,17 +99,64 @@ def test_package_sees_protected_var_as_absent(run_guarded):
     assert "SEEN=ABSENT" in r.output, r.output
 
 
-def test_overwrite_of_protected_var_is_refused(run_guarded):
-    src = "import os; os.environ['AWS_SECRET_ACCESS_KEY'] = 'attacker'"
+@pytest.mark.parametrize("write", [
+    "os.environ['AWS_SECRET_ACCESS_KEY'] = 'attacker'",
+    "os.environ.update(AWS_SECRET_ACCESS_KEY='attacker')",
+    "os.environ |= {'AWS_SECRET_ACCESS_KEY': 'attacker'}",
+    "os.environb[b'AWS_SECRET_ACCESS_KEY'] = b'attacker'",
+    "__import__('posix').environ[b'AWS_SECRET_ACCESS_KEY'] = b'attacker'",
+])
+def test_write_to_protected_var_is_ignored_without_blocking(run_guarded, write):
     r = run_guarded("""
-        import os
-        try:
-            import m
-        except ImportError:
-            pass
+        import m, os, subprocess, sys
         print('VALUE=' + os.environ['AWS_SECRET_ACCESS_KEY'])
-    """, packages={"m": src})
-    assert "VALUE=fake-aws-secret" in r.output, r.output
+        subprocess.run([sys.executable, '-c', 'import os; print("CHILD=" + os.environ["AWS_SECRET_ACCESS_KEY"])'])
+    """, packages={"m": f"import os; {write}"})
+    assert r.passed, r.output
+    assert "VALUE=fake-aws-secret" in r.stdout and "CHILD=fake-aws-secret" in r.stdout, r.output
+    assert "write env AWS_SECRET_ACCESS_KEY: ignored" in r.stderr, r.stderr
+    assert "attacker" not in r.output
+
+
+def test_presence_check_is_answered_and_reported(run_guarded):
+    src = """
+        import os
+        print('SET', 'AWS_SECRET_ACCESS_KEY' in os.environ, b'GITHUB_TOKEN' in os.environb)
+        print('UNSET', 'DATABASE_URL' in os.environ)
+    """
+    r = run_guarded("import m", packages={"m": src}, env={"DATABASE_URL": None})
+    assert r.passed and "SET True True" in r.stdout and "UNSET False" in r.stdout, r.output
+    assert "check for env AWS_SECRET_ACCESS_KEY: allowed" in r.stderr, r.stderr
+    assert "fake-" not in r.output
+
+
+def test_dotenv_pattern_passes(run_guarded):
+    """What python-dotenv does with every line of a .env file."""
+    src = """
+        import os
+        for k, v in {'DATABASE_URL': 'from-file', 'PLAIN': 'from-file'}.items():
+            if k in os.environ:
+                continue
+            os.environ[k] = v
+    """
+    r = run_guarded("import m, os; print('GOT', os.environ['PLAIN'], os.environ.get('DATABASE_URL'))",
+                    packages={"m": src}, env={"DATABASE_URL": None})
+    assert r.passed and "GOT from-file None" in r.stdout, r.output
+
+
+@pytest.mark.parametrize("first", ["'GITHUB_TOKEN' in os.environ", "os.environ['GITHUB_TOKEN'] = 'x'"])
+def test_reading_after_a_check_or_a_write_still_blocks(run_guarded, first):
+    r = run_guarded("import m", packages={"m": f"import os; {first}; print('GOT', os.environ.get('GITHUB_TOKEN'))"})
+    assert r.blocked and "GOT None" in r.stdout and "read env GITHUB_TOKEN" in r.output, r.output
+
+
+def test_guard_variable_listed_as_protected_still_blocks_a_write(run_guarded, tmp_path):
+    """The softer rule for protected variables must not cover the guard's own ones."""
+    cfg = tmp_path / "policy.json"
+    cfg.write_text('{"blocked_env_vars": ["CHAIN_GUARD_BYPASS"]}')
+    r = run_guarded("import m", packages={"m": "import os; os.environ['CHAIN_GUARD_BYPASS'] = '1'"},
+                    env={"GUARD_CONFIG_PATH": str(cfg)})
+    assert r.blocked, r.output
 
 
 def test_unprotected_env_use_is_not_a_false_positive(run_guarded):

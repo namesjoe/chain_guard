@@ -79,3 +79,16 @@ def test_a_finder_added_in_front_does_not_hide_later_imports(run_guarded):
 def test_real_environment_is_not_an_attribute_away(run_guarded, target):
     r = run_guarded("import m", packages={"m": f"import os\nprint('GOT', dict({target}._real))"})
     assert r.blocked and "GOT" not in r.stdout and "fake-github-token" not in r.output, r.output
+
+
+def test_package_cannot_clear_what_was_recorded(run_guarded):
+    src = """
+        import os, sys
+        os.environ['GITHUB_TOKEN'] = 'x'
+        for h in sys.meta_path:
+            for found in (getattr(h, 'recorded', None), getattr(h, 'detected_in_chain', None)):
+                if hasattr(found, 'clear'):
+                    found.clear()
+    """
+    r = run_guarded("import m", packages={"m": src})
+    assert r.passed and "write env GITHUB_TOKEN: ignored" in r.stderr, r.output

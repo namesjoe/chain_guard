@@ -289,10 +289,16 @@ def _purge_modules(names):
 					pass
 
 
+# What the user is told became of a finding.
+_OUTCOMES = {rules.BLOCK: "refused", rules.HIDE: "hidden from the package",
+			 rules.IGNORE: "ignored", rules.RECORD: "allowed"}
+
+
 class _GuardedEnviron(MutableMapping):
 	"""Stand-in for os.environ / os.environb while a third-party package is being
 	imported. Variables the policy protects look absent (the value is never
-	handed out) and every attempt to reach one is recorded as a detection.
+	handed out), writes to them are dropped, and every attempt to reach one is
+	reported. Only `in` tells the truth: it gives away the name, not the value.
 
 	Patching os.environ.get() is not enough: os.environ[...], items(), copy(),
 	iteration and `in` bypass it. Behaving as a Mapping covers all of them.
@@ -352,7 +358,7 @@ class _GuardedEnviron(MutableMapping):
 		return self._real[key]
 
 	def __contains__(self, key):
-		if self._refused(rules.ENV_READ, key, "read"):
+		if self._refused(rules.ENV_EXISTS, key, "check for"):
 			return False
 		return key in self._real
 
@@ -369,8 +375,9 @@ class _GuardedEnviron(MutableMapping):
 		return len(self._real)
 
 	def __setitem__(self, key, value):
-		# never overwrite a protected variable or a setting of the guard
-		if self._refused(rules.ENV_WRITE, key, "write") or self._guard_setting_refused(key, "set"):
+		# Never overwrite a protected variable or a setting of the guard. The latter goes
+		# first: it blocks the import, also when the user listed it as protected.
+		if self._guard_setting_refused(key, "set") or self._refused(rules.ENV_WRITE, key, "write"):
 			return
 		self._real[key] = value
 
@@ -520,16 +527,16 @@ class SafeLoader:
 
 				# Если поймали малварь — выбрасываем исключение
 				if self.hook.detected_in_chain:
-					msg = " + ".join(self.hook.recorded + self.hook.detected_in_chain)
+					msg = " + ".join(tuple(f for f, _ in self.hook.recorded) + self.hook.detected_in_chain)
 					hint = _allow_hint(c.partition(".")[0] for c in (self.hook.culprits or [self.fullname]))
 					self.hook.quarantine(self.fullname, msg)
 					_write("   ⛔ blocked\n")
 					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}\n   {hint}")
 				elif self.hook.recorded and self.hook.policy.mode == rules.ENFORCE:
-					_write("   ✅ Safe\n" + "".join(f"   - {f}: hidden from the package\n" for f in self.hook.recorded))
+					_write("   ✅ Safe\n" + "".join(f"   - {f}: {_OUTCOMES[action]}\n" for f, action in self.hook.recorded))
 				elif self.hook.recorded:
 					_write(f"   👁 {len(self.hook.recorded)} finding(s), not blocked (monitor mode)\n"
-						   + "".join(f"   - {f}\n" for f in self.hook.recorded))
+						   + "".join(f"   - {f}\n" for f, _ in self.hook.recorded))
 				else:
 					_write("   ✅ Safe\n")
 
@@ -543,7 +550,7 @@ class SafeImportHook:
 		# tuples, so that a package cannot clear them
 		self.detected_in_chain = ()  # findings the policy blocked in the current window
 		self.culprits = ()     # modules whose code triggered a blocked finding
-		self.recorded = ()     # findings that do not fail the import (monitor mode, hidden dumps)
+		self.recorded = ()     # (finding, action) of findings that do not fail the import
 		self.dumped = set()    # (culprit, variable) already reported as part of a dump
 		self.loaded_in_window = set()  # modules that started executing in the current window
 		self.quarantined = {}  # name -> reason; refused for the rest of the process
@@ -729,8 +736,9 @@ class SafeImportHook:
 				return
 			# bounded: a thread may connect to ever new addresses
 			self.late_reported = (self.late_reported if len(self.late_reported) < 1000 else frozenset()) | {key}
-		if event.kind not in rules.NETWORK_KINDS:  # those are only worth a log line
-			outcome = {rules.BLOCK: "refused", rules.HIDE: "hidden from the package"}.get(action, "not blocked (monitor mode)")
+		# What enforce mode lets through is only worth a log line.
+		if action != rules.RECORD or (self.policy.mode == rules.MONITOR and event.kind not in rules.NETWORK_KINDS):
+			outcome = "not blocked (monitor mode)" if action == rules.RECORD else _OUTCOMES[action]
 			_log(f"⛔ [Supply-Chain-Guard] a thread of {event.culprit}, after the import of {package}: {finding}: {outcome}")
 		self._log_finding(package, event, action)
 
@@ -746,12 +754,12 @@ class SafeImportHook:
 			self.culprits += (event.culprit,)
 		if event.culprit != self.top_level_module:
 			finding += f" (in {event.culprit})"
-		findings = self.detected_in_chain if action == rules.BLOCK else self.recorded
-		if finding not in findings:
+		known = self.detected_in_chain if action == rules.BLOCK else [f for f, _ in self.recorded]
+		if finding not in known:
 			if action == rules.BLOCK:
 				self.detected_in_chain += (finding,)
 			else:
-				self.recorded += (finding,)
+				self.recorded += ((finding, action),)
 			self._log_finding(self.top_level_module, event, action)
 
 	def log_import(self, name, error):
