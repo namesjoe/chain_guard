@@ -8,7 +8,7 @@ version = "0.6.0"
 authors = [
   {name="Sedov Dmitrii", email="sedovda@yahoo.com"},
 ]
-description = "A lightweight OS-level supply chain attack guard for Python"
+description = "A lightweight import-time supply chain attack guard for Python"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
