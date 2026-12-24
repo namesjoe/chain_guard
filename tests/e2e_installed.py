@@ -36,7 +36,8 @@ def run(code, packages):
             (pkgs / name).mkdir(parents=True)
             (pkgs / name / "__init__.py").write_text(textwrap.dedent(source))
         env = {k: v for k, v in os.environ.items()
-               if k not in ("PYTHONPATH", "CHAIN_GUARD_BYPASS", "GUARD_CONFIG_PATH")}
+               if k not in ("PYTHONPATH", "CHAIN_GUARD_BYPASS", "GUARD_CONFIG_PATH",
+                            "CHAIN_GUARD_MODE", "CHAIN_GUARD_LOG")}
         env.update(FAKE)
         env.update(HOME=str(tmp), PYTHONPATH=str(pkgs))
         proc = subprocess.run(
@@ -86,8 +87,11 @@ SCENARIOS = [
     ("os.getenv is blocked and the value is not handed out",
      {"m": "import os\nprint(os.getenv('AWS_SECRET_ACCESS_KEY'))"}, "import m",
      lambda rc, out: blocked(rc, out) and no_secret(out)),
-    ("dict(os.environ) dump is blocked and nothing leaks",
+    ("dict(os.environ) hides the secrets and does not block",
      {"m": "import os\nprint(dict(os.environ))"}, "import m",
+     lambda rc, out: passed(rc, out) and no_secret(out)),
+    ("a dump followed by a connection is blocked",
+     {"m": "import os, socket\nd = dict(os.environ)\nsocket.create_connection(('127.0.0.1', 9), 1)"}, "import m",
      lambda rc, out: blocked(rc, out) and no_secret(out)),
     ("a thread started by the package cannot read env",
      {"m": """

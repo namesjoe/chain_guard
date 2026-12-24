@@ -4,35 +4,19 @@ import json
 import ipaddress
 import sysconfig
 import threading
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import unquote
+
+from . import policy as rules
+from .jsonlog import JsonLog
 
 _guard_installed = False
 
-DANGEROUS_ENV_VARS = {
-	'AWS_SECRET_ACCESS_KEY', 'AWS_ACCESS_KEY_ID',
-	'GITHUB_TOKEN', 'GITHUB_PAT',
-	'OPENAI_API_KEY', 'STRIPE_API_KEY',
-	'DATABASE_PASSWORD', 'DATABASE_URL',
-	'PRIVATE_KEY', 'SECRET_KEY',
-	'ENCRYPTION_KEY', 'JWT_SECRET',
-}
+# The rules in force; filled from the config and the environment below.
+POLICY = rules.Policy()
 
-# Import names of packages the user trusts: never wrapped, never restricted (their
-# own dependencies still are). From "allowed_packages" in .guardrc and the
-# CHAIN_GUARD_ALLOW environment variable (comma-separated).
-ALLOWED_PACKAGES = set()
-
-DANGEROUS_PATHS = {
-	'/.ssh', '/.aws', '/.config/gcloud',
-	'/.github', '/.kube',
-	'/root/.ssh', '/root/.aws',
-	'/proc/self/environ',  # the environment as a file (Linux)
-}
-
-# Real paths of the config file named by GUARD_CONFIG_PATH. A package must not be
-# able to change it (nor any file called .guardrc) while it is being imported.
-_CONFIG_FILES = set()
 _CONFIG_BASENAME = ".guardrc"
 
 def _write(text):
@@ -53,6 +37,21 @@ def _log(message):
 def _warn(message):
     _log(f"⚠️  [Supply-Chain-Guard] WARNING: {message}")
 
+def _set_mode(value, source):
+    """An unknown mode falls back to the strict one, loudly."""
+    if value in rules.MODES:
+        POLICY.mode = value
+    else:
+        POLICY.mode = rules.ENFORCE
+        _warn(f"{source}: unknown mode {value!r} (known: {', '.join(rules.MODES)}); using enforce")
+
+# Settings that can weaken the guard, and where else they can be set.
+_TRUSTED_ONLY = {
+    "allowed_packages": "Allow packages with CHAIN_GUARD_ALLOW",
+    "mode": "Set it with CHAIN_GUARD_MODE",
+    "log_file": "Set it with CHAIN_GUARD_LOG",
+}
+
 def _load_enterprise_config():
     """Loads custom rules from .guardrc (or the file GUARD_CONFIG_PATH points to).
 
@@ -62,7 +61,7 @@ def _load_enterprise_config():
     env_path = os.environ.get("GUARD_CONFIG_PATH")
     if env_path:
         config_path = Path(env_path)
-        _CONFIG_FILES.add(os.path.realpath(env_path))
+        POLICY.guard_files.add(os.path.realpath(env_path))
     else:
         try:
             config_path = Path.cwd() / ".guardrc"
@@ -87,24 +86,34 @@ def _load_enterprise_config():
         return
 
     targets = {
-        "blocked_env_vars": DANGEROUS_ENV_VARS,
-        "blocked_paths": DANGEROUS_PATHS,
-        "allowed_packages": ALLOWED_PACKAGES,
+        "blocked_env_vars": POLICY.env_vars,
+        "blocked_paths": POLICY.paths,
+        "allowed_packages": POLICY.allowed_packages,
     }
     for key, value in data.items():
         if key == "version":
             continue
-        if key == "allowed_packages" and not env_path:
+        if key in _TRUSTED_ONLY and not env_path:
             # ./.guardrc is writable by any code that runs in this directory, a
-            # package included: it must not be able to allow itself on the next run.
-            _warn(f'{config_path.name}: "allowed_packages" is ignored in a .guardrc found in the '
-                  "working directory (a package could have written it). Allow packages with "
-                  "CHAIN_GUARD_ALLOW or in a file that GUARD_CONFIG_PATH points to.")
+            # package included: it must not be able to allow itself (or switch
+            # blocking off) on the next run.
+            _warn(f'{config_path.name}: "{key}" is ignored in a .guardrc found in the '
+                  f"working directory (a package could have written it). {_TRUSTED_ONLY[key]} "
+                  "or in a file that GUARD_CONFIG_PATH points to.")
+            continue
+        if key == "mode":
+            _set_mode(value, config_path.name)
+            continue
+        if key == "log_file":
+            if isinstance(value, str) and value.strip():
+                POLICY.log_file = value.strip()
+            else:
+                _warn(f'{config_path.name}: "log_file" must be a non-empty string; this entry was ignored')
             continue
         target = targets.get(key)
         if target is None:
             _warn(f"{config_path.name}: unknown key {key!r} ignored (likely a typo; "
-                  f"known keys: version, {', '.join(targets)})")
+                  f"known keys: version, mode, log_file, {', '.join(targets)})")
             continue
         if not isinstance(value, list):
             _warn(f'{config_path.name}: "{key}" must be a list of strings, got '
@@ -119,14 +128,11 @@ def _load_enterprise_config():
     _log(f"🔒 [Supply-Chain-Guard] Loaded enterprise rules from {config_path.name}")
 
 _load_enterprise_config()
-ALLOWED_PACKAGES.update(n.strip() for n in os.environ.get("CHAIN_GUARD_ALLOW", "").split(",") if n.strip())
-
-
-def _is_allowed(name):
-	"""True if `name` is an allowed package or lives below one (pkg allows pkg.sub)."""
-	if not isinstance(name, str):
-		return False
-	return any(name == a or name.startswith(a + ".") for a in ALLOWED_PACKAGES)
+if os.environ.get("CHAIN_GUARD_MODE"):
+    _set_mode(os.environ["CHAIN_GUARD_MODE"].strip().lower(), "CHAIN_GUARD_MODE")
+if os.environ.get("CHAIN_GUARD_LOG", "").strip():
+    POLICY.log_file = os.environ["CHAIN_GUARD_LOG"].strip()
+POLICY.allowed_packages.update(n.strip() for n in os.environ.get("CHAIN_GUARD_ALLOW", "").split(",") if n.strip())
 
 
 def _allow_hint(names):
@@ -172,20 +178,18 @@ def _is_stdlib_origin(origin):
     return False
 
 
-# Top-level modules the guard never wraps: itself and the installer toolchain
-# (pip and its vendored packages, setuptools and its _distutils_hack shim) that
-# must keep working while the guard is active. Matched by exact name, which a
-# package could still imitate by shipping a top-level module of the same name
-# (an origin-based check would be stricter; see STATUS.md).
-_EXEMPT_TOP_LEVEL = {"supply_chain_guard", "pip", "setuptools", "_distutils_hack"}
-
 # Audit events that start another program or process.
 _PROCESS_EVENTS = {"os.system", "subprocess.Popen", "os.exec", "os.posix_spawn",
 				   "os.spawn", "os.fork", "os.forkpty"}
 # Audit events that send data to a chosen address without connect().
 _SEND_EVENTS = {"socket.sendto", "socket.sendmsg"}
-# Audit events that remove or replace a file (the guard config must survive them).
-_CONFIG_TOUCH_EVENTS = {"os.remove", "os.rename", "os.truncate", "os.symlink", "os.link"}
+# Audit events that remove, replace or rename a file.
+_PATH_CHANGE_EVENTS = {"os.remove": "delete", "os.rename": "move", "os.truncate": "truncate",
+					   "os.symlink": "create link", "os.link": "link"}
+# Lookups of a C function (or variable) through ctypes.
+_NATIVE_LOOKUP_EVENTS = {"ctypes.dlsym", "ctypes.dlsym/handle"}
+# Audit events that change the environment child processes inherit.
+_ENV_CHANGE_EVENTS = {"os.putenv", "os.unsetenv"}
 # Forward DNS lookups: the looked-up name itself can carry stolen data out.
 # (Reverse lookups put only an IP on the wire, so they are not blocked.)
 _DNS_EVENTS = {"socket.getaddrinfo", "socket.gethostbyname"}
@@ -202,15 +206,39 @@ def _opens_for_write(mode, flags):
 	return isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
 
 
-def _is_guard_config(path):
-	"""True for any file called .guardrc and for the file GUARD_CONFIG_PATH names."""
+def _spellings(path):
+	"""A path as the caller wrote it and where it really points (a relative path
+	after os.chdir(), a symlink, ".."), or None for a file descriptor."""
+	if path is None:  # os.listdir() and os.scandir() without an argument
+		path = "."
+	if isinstance(path, int):
+		return None
 	try:
 		raw = os.path.expanduser(os.fsdecode(path))
-	except (TypeError, ValueError):  # a file descriptor, None, ...
+		return raw, os.path.realpath(raw)
+	except (TypeError, ValueError):
+		return None
+
+
+def _sqlite_path(database):
+	"""The file behind a sqlite3.connect() argument, which may be a file: URI."""
+	try:
+		database = os.fsdecode(database)
+	except TypeError:
+		return database
+	if database.startswith("file:"):
+		database = unquote(database[5:].partition("?")[0].partition("#")[0])
+	return database
+
+
+def _is_guard_file(path, policy):
+	"""True for any file called .guardrc, the file GUARD_CONFIG_PATH names and the JSON log."""
+	spellings = _spellings(path)
+	if spellings is None:
 		return False
-	real = os.path.realpath(raw)
-	return (os.path.basename(raw) == _CONFIG_BASENAME or os.path.basename(real) == _CONFIG_BASENAME
-			or real in _CONFIG_FILES)
+	fold = rules.fold_case
+	return (any(fold(os.path.basename(p)) == _CONFIG_BASENAME for p in spellings)
+			or fold(spellings[1]) in {fold(p) for p in policy.guard_files})
 
 
 def _process_target(event, args):
@@ -218,6 +246,18 @@ def _process_target(event, args):
 		return event
 	value = args[1] if event == "os.spawn" and len(args) > 1 else (args[0] if args else event)
 	return os.fsdecode(value) if isinstance(value, bytes) else value
+
+
+def _address(address):
+	"""host:port for an IP address tuple, the path for a Unix socket."""
+	if isinstance(address, tuple) and len(address) >= 2:
+		return f"{address[0]}:{address[1]}"
+	return os.fsdecode(address) if isinstance(address, bytes) else str(address)
+
+
+def _own_hostname():
+	socket = sys.modules.get("socket") or sys.modules.get("_socket")
+	return socket.gethostname() if socket else None
 
 
 def _is_dns_name(host):
@@ -249,14 +289,9 @@ def _purge_modules(names):
 					pass
 
 
-def _other_live_threads():
-	"""Idents of the threads alive right now, except the calling one."""
-	return frozenset(t.ident for t in threading.enumerate()) - {threading.get_ident()}
-
-
 class _GuardedEnviron(MutableMapping):
 	"""Stand-in for os.environ / os.environb while a third-party package is being
-	imported. Variables from DANGEROUS_ENV_VARS look absent (the value is never
+	imported. Variables the policy protects look absent (the value is never
 	handed out) and every attempt to reach one is recorded as a detection.
 
 	Patching os.environ.get() is not enough: os.environ[...], items(), copy(),
@@ -268,64 +303,166 @@ class _GuardedEnviron(MutableMapping):
 		self._real = real
 		self._hook = hook
 
+	def __getattribute__(self, name):
+		# `os.environ._real` in a package would hand out everything the proxy hides
+		if name in ("_real", "_hook", "__dict__") and sys._getframe(1).f_globals is not globals():
+			hook = object.__getattribute__(self, "_hook")
+			if hook.watching():
+				hook.report(rules.GUARD_MODIFY, "os.environ", "reach behind the environment proxy")
+			raise AttributeError(name)
+		return object.__getattribute__(self, name)
+
 	def _name(self, key):
 		return os.fsdecode(key) if isinstance(key, bytes) else key
 
-	def _is_hidden(self, key):
-		# Threads that already existed when the import started (the application's
-		# own workers) keep seeing the real environment and are not blamed on the
-		# package. Threads created during the import count as part of it.
-		if (self._hook.top_level_module is None
-				or threading.get_ident() in self._hook.exempt_threads):
+	def _in_window(self):
+		# The application's own threads keep seeing the real environment and are not
+		# blamed on the package. Threads the package starts count as part of it.
+		return self._hook.watching()
+
+	def _is_watched(self, key):
+		if not self._in_window():
 			return False
 		try:
-			dangerous = self._name(key) in DANGEROUS_ENV_VARS
+			return self._name(key) in self._hook.policy.env_vars
 		except TypeError:  # unhashable / non-str key: let the real environ complain
 			return False
-		return dangerous and not self._hook.caller_allowed()
 
-	def _record(self, what):
-		self._hook.note(what)
+	def _refused(self, kind, key, verb):
+		"""Report an access to one variable; True if it must not go through."""
+		if not self._is_watched(key):
+			return False
+		name = self._name(key)
+		return self._hook.report(kind, name, f"{verb} env {name}")
+
+	def _guard_setting_refused(self, key, verb):
+		"""Same for changing a variable that configures the guard. os.environ would
+		also raise os.putenv (see audit_hook); the raw posix.environ does not."""
+		name = self._name(key)
+		if not (isinstance(name, str) and name in rules.GUARD_ENV_VARS and self._in_window()):
+			return False
+		return self._hook.report(rules.GUARD_MODIFY, name, f"{verb} guard variable {name}")
+
+	def _watched_names(self):
+		return ", ".join(sorted(self._name(k) for k in self._real if self._is_watched(k)))
 
 	def __getitem__(self, key):
-		if self._is_hidden(key):
-			self._record(f"read env {self._name(key)}")
+		if self._refused(rules.ENV_READ, key, "read"):
 			raise KeyError(key)
 		return self._real[key]
 
 	def __contains__(self, key):
-		if self._is_hidden(key):
-			self._record(f"read env {self._name(key)}")
+		if self._refused(rules.ENV_READ, key, "read"):
 			return False
 		return key in self._real
 
 	def __iter__(self):
-		hidden = [k for k in self._real if self._is_hidden(k)]
-		if hidden:
-			names = ", ".join(sorted(self._name(k) for k in hidden))
-			self._record(f"dump of env incl. {names}")
-		return iter([k for k in self._real if not self._is_hidden(k)])
+		names = self._watched_names()
+		if names and self._hook.report(rules.ENV_DUMP, names, f"dump of env incl. {names}"):
+			return iter([k for k in self._real if not self._is_watched(k)])
+		return iter(list(self._real))
 
 	def __len__(self):
-		return sum(1 for k in self._real if not self._is_hidden(k))
+		names = self._watched_names()
+		if names and self._hook.would_refuse(rules.ENV_DUMP, names):
+			return sum(1 for k in self._real if not self._is_watched(k))
+		return len(self._real)
 
 	def __setitem__(self, key, value):
-		if self._is_hidden(key):  # never overwrite a protected variable
-			self._record(f"write env {self._name(key)}")
+		# never overwrite a protected variable or a setting of the guard
+		if self._refused(rules.ENV_WRITE, key, "write") or self._guard_setting_refused(key, "set"):
 			return
 		self._real[key] = value
 
 	def __delitem__(self, key):
-		if self._is_hidden(key):
-			self._record(f"delete env {self._name(key)}")
+		if self._refused(rules.ENV_DELETE, key, "delete") or self._guard_setting_refused(key, "delete"):
 			raise KeyError(key)
 		del self._real[key]
+
+	def __or__(self, other):
+		return dict(self) | dict(other) if isinstance(other, Mapping) else NotImplemented
+
+	def __ror__(self, other):
+		return dict(other) | dict(self) if isinstance(other, Mapping) else NotImplemented
+
+	def __ior__(self, other):
+		self.update(other)
+		return self
 
 	def copy(self):
 		return dict(self)
 
 	def __repr__(self):
 		return repr(dict(self))
+
+
+def _watch_fork_exec(hook):
+	"""_posixsubprocess.fork_exec starts a program and raises no audit event; that is
+	how multiprocessing launches its children. Wrapped once, for good: a module that
+	copies the reference keeps the wrapper, which only acts inside the import window."""
+	try:
+		import _posixsubprocess
+	except ImportError:  # Windows
+		return
+	real = _posixsubprocess.fork_exec
+
+	def fork_exec(*args):
+		# subprocess.Popen raises its own event, with a better description
+		subprocess = sys.modules.get("subprocess")
+		called_by_popen = (sys._getframe(1).f_code is getattr(
+			getattr(subprocess, "Popen", None), "_execute_child", _watch_fork_exec).__code__)
+		if not called_by_popen and hook.watching():
+			program = args[1][0] if len(args) > 1 and args[1] else "fork_exec"
+			program = os.fsdecode(program) if isinstance(program, bytes) else program
+			hook._check(rules.PROCESS, program, f"process execution ({program})",
+						f"ChainGuard: OS command execution blocked: {program}")
+		return real(*args)
+
+	_posixsubprocess.fork_exec = fork_exec
+	subprocess = sys.modules.get("subprocess")
+	if getattr(subprocess, "_fork_exec", None) is real:  # Python 3.11+
+		subprocess._fork_exec = fork_exec
+
+
+def _watch_thread_starts(hook):
+	"""Let every thread a package starts carry a mark, so that it stays restricted
+	after the import. The mark is set inside the new thread: thread idents are reused."""
+	import _thread
+
+	def wrap(real):
+		def start(function, *args, **kwargs):
+			mark = hook.mark_for_new_thread()
+			if mark is None or not callable(function):
+				return real(function, *args, **kwargs)
+
+			def run(*a, **k):
+				hook.thread_begins(mark)
+				try:
+					return function(*a, **k)
+				finally:
+					hook.thread_ends()
+
+			hook.thread_starts()
+			try:
+				return real(run, *args, **kwargs)
+			except BaseException:
+				hook.thread_ends()
+				raise
+		return start
+
+	for name in ("start_new_thread", "start_new", "start_joinable_thread"):  # the last: Python 3.13+
+		real = getattr(_thread, name, None)
+		if real is not None:
+			wrapped = wrap(real)
+			setattr(_thread, name, wrapped)
+			if getattr(threading, "_" + name, None) is real:
+				setattr(threading, "_" + name, wrapped)
+
+
+class _ThreadMark(NamedTuple):
+	package: str   # the import that started the thread
+	culprit: str   # the module that started it
+	modules: set   # all modules of that import
 
 
 class SafeLoader:
@@ -350,64 +487,181 @@ class SafeLoader:
 		self.hook.exec_depth += 1
 
 		if is_top_level:
-			self.hook.top_level_module = self.fullname
-			self.hook.exempt_threads = _other_live_threads()
-			self.hook.detected_in_chain = []
-			self.hook.culprits = []
+			self.hook.window_thread = threading.get_ident()
+			self.hook.detected_in_chain = ()
+			self.hook.culprits = ()
+			self.hook.recorded = ()
+			self.hook.dumped = set()
+			import_error = None
 			self.hook.loaded_in_window = set()
+			self.hook.top_level_module = self.fullname  # the window is open from here on
 			_write(f"🔍 Checking: {self.fullname}")
-
-			# Сохраняем оригиналы для манки-патчинга
-			original_environ = os.environ
-			original_environb = getattr(os, "environb", None)
-			# posix.environ / nt.environ is the raw dict os.environ was built from
-			native_mod = sys.modules.get("posix") or sys.modules.get("nt")
-			original_native = getattr(native_mod, "environ", None)
-
 			# Применяем патчи (файлы ловит аудит-событие `open`, см. audit_hook)
-			os.environ = _GuardedEnviron(original_environ, self.hook)
-			if original_environb is not None:
-				os.environb = _GuardedEnviron(original_environb, self.hook)
-			if original_native is not None:
-				native_mod.environ = _GuardedEnviron(original_native, self.hook)
+			self.hook.guard_environ()
 
 		self.hook.loaded_in_window.add(self.fullname)
 
 		try:
 			# Делегируем реальную загрузку модулю Python
 			self.real_loader.exec_module(module)
+		except BaseException as e:
+			if is_top_level:
+				import_error = type(e).__name__
+			raise
 		finally:
 			self.hook.exec_depth -= 1
 			if is_top_level:
-				# Откатываем патчи
-				os.environ = original_environ
-				if original_environb is not None:
-					os.environb = original_environb
-				if original_native is not None:
-					native_mod.environ = original_native
+				self.hook.keep_in_front()
 				self.hook.top_level_module = None
-				self.hook.exempt_threads = frozenset()
+				self.hook.window_thread = None
+				# Откатываем патчи
+				self.hook.release_environ(window_end=True)
+				self.hook.log_import(self.fullname, import_error)
 
 				# Если поймали малварь — выбрасываем исключение
 				if self.hook.detected_in_chain:
-					msg = " + ".join(self.hook.detected_in_chain)
+					msg = " + ".join(self.hook.recorded + self.hook.detected_in_chain)
 					hint = _allow_hint(c.partition(".")[0] for c in (self.hook.culprits or [self.fullname]))
 					self.hook.quarantine(self.fullname, msg)
 					_write("   ⛔ blocked\n")
 					raise ImportError(f"⛔ {self.fullname} blocked!\n   {msg}\n   {hint}")
+				elif self.hook.recorded and self.hook.policy.mode == rules.ENFORCE:
+					_write("   ✅ Safe\n" + "".join(f"   - {f}: hidden from the package\n" for f in self.hook.recorded))
+				elif self.hook.recorded:
+					_write(f"   👁 {len(self.hook.recorded)} finding(s), not blocked (monitor mode)\n"
+						   + "".join(f"   - {f}\n" for f in self.hook.recorded))
 				else:
 					_write("   ✅ Safe\n")
 
 
 class SafeImportHook:
-	def __init__(self):
+	def __init__(self, policy, log=None):
+		self.policy = policy
+		self.log = log         # JsonLog or None
 		self.exec_depth = 0
 		self.top_level_module = None
-		self.exempt_threads = frozenset()
-		self.detected_in_chain = []
-		self.culprits = []     # modules whose code triggered a finding in the current window
+		# tuples, so that a package cannot clear them
+		self.detected_in_chain = ()  # findings the policy blocked in the current window
+		self.culprits = ()     # modules whose code triggered a blocked finding
+		self.recorded = ()     # findings that do not fail the import (monitor mode, hidden dumps)
+		self.dumped = set()    # (culprit, variable) already reported as part of a dump
 		self.loaded_in_window = set()  # modules that started executing in the current window
 		self.quarantined = {}  # name -> reason; refused for the rest of the process
+		self.window_thread = None      # ident of the importing thread
+		self.package_threads = 0       # marked threads alive, see _watch_thread_starts
+		self.late_reported = frozenset()
+		self._thread = threading.local()
+		self._lock = threading.RLock()
+		self._environ_slots = {}       # (module, attribute) -> (original, proxy) while guarded
+
+	def __setattr__(self, name, value):
+		"""Only the guard's own code may change the hook: `hook.top_level_module = None`
+		in a package would otherwise switch the guard off."""
+		if sys._getframe(1).f_globals is not globals():
+			if self.watching():
+				self.report(rules.GUARD_MODIFY, f"import hook ({name})", "change the import hook of the guard")
+			raise AttributeError("the import hook of the guard cannot be changed")
+		super().__setattr__(name, value)
+
+	def keep_in_front(self):
+		"""Undo what a package did to sys.meta_path. Putting a finder first is
+		legitimate, but would hide later imports; removing the hook is not."""
+		if not any(finder is self for finder in sys.meta_path):
+			self.report(rules.GUARD_MODIFY, "sys.meta_path", "remove the import hook of the guard")
+		if not sys.meta_path or sys.meta_path[0] is not self:
+			sys.meta_path[:] = [self] + [finder for finder in sys.meta_path if finder is not self]
+
+	def in_window(self):
+		"""True while a package is being imported, for the importing thread and the
+		threads started by the package. Those are known by their mark, not by ident:
+		the ident of a finished thread is given to a new one."""
+		if self.top_level_module is None:
+			return False
+		mark = getattr(self._thread, "mark", None)
+		return (threading.get_ident() == self.window_thread
+				or (mark is not None and mark.modules is self.loaded_in_window))
+
+	def late_mark(self):
+		"""The mark of a package thread that outlived its import, or None. During the
+		import itself, and while the thread imports something, the usual rules apply."""
+		mark = getattr(self._thread, "mark", None)
+		if mark is not None and self.top_level_module is not None and (
+				mark.modules is self.loaded_in_window or threading.get_ident() == self.window_thread):
+			return None
+		return mark
+
+	def watching(self):
+		"""True if what the current thread does is a package's doing."""
+		return self.late_mark() is not None or self.in_window()
+
+	def mark_for_new_thread(self):
+		"""The mark for a thread the current code is about to start, or None."""
+		mark = self.late_mark()
+		if mark is not None:
+			return None if self._late_culprit(mark)[1] else mark
+		if self.in_window() and not self.caller_allowed():
+			return _ThreadMark(self.top_level_module, self._culprit_module(), self.loaded_in_window)
+		return None
+
+	def thread_starts(self):
+		with self._lock:
+			self.package_threads += 1
+
+	def thread_begins(self, mark):
+		self._thread.mark = mark
+
+	def thread_ends(self):
+		self._thread.mark = None
+		with self._lock:
+			self.package_threads -= 1
+		self.release_environ()
+
+	def guard_environ(self):
+		"""Put the proxies in place of os.environ, os.environb and the raw dict
+		os.environ was built from (posix.environ / nt.environ)."""
+		native = sys.modules.get("posix") or sys.modules.get("nt")
+		with self._lock:
+			for module, name in ((os, "environ"), (os, "environb"), (native, "environ")):
+				current = getattr(module, name, None)
+				if current is not None and not isinstance(current, _GuardedEnviron):
+					proxy = _GuardedEnviron(current, self)
+					self._environ_slots[module, name] = (current, proxy)
+					setattr(module, name, proxy)
+
+	def release_environ(self, window_end=False):
+		"""Put the originals back, unless a window is open or package threads are alive:
+		they must keep seeing the proxies, which let everybody else through."""
+		with self._lock:
+			if self.top_level_module is not None:
+				return
+			for (module, name), (original, proxy) in list(self._environ_slots.items()):
+				# at the end of a window, whatever the package put there is undone
+				if window_end or getattr(module, name, None) is proxy:
+					setattr(module, name, proxy if self.package_threads else original)
+			if not self.package_threads:
+				self._environ_slots.clear()
+
+	def _late_culprit(self, mark):
+		"""(module, trusted) for what a marked thread is doing. It is trusted if an
+		allowed package does it, or if no module of the package is on the stack but the
+		application's code is: its task runs on a pool the package created."""
+		packages = {name.partition(".")[0] for name in mark.modules}
+		foreign = False
+		frame = sys._getframe(1)
+		while frame is not None:
+			name = frame.f_globals.get("__name__")
+			if isinstance(name, str) and name.partition(".")[0] != __name__:
+				if self.policy.is_allowed_package(name):
+					return name, True
+				if name.partition(".")[0] in packages:
+					return name, False
+				filename = frame.f_code.co_filename
+				# the module must be real: exec() can run code under any __name__
+				if (not filename.startswith("<frozen ") and not _is_stdlib_origin(filename)
+						and getattr(sys.modules.get(name), "__dict__", None) is frame.f_globals):
+					foreign = True
+			frame = frame.f_back
+		return mark.culprit, foreign
 
 	def _culprit_module(self):
 		"""The module of this import window whose code is running right now: the
@@ -432,21 +686,80 @@ class SafeImportHook:
 			name = frame.f_globals.get("__name__")
 			if name in self.loaded_in_window:
 				return False
-			if _is_allowed(name):
+			if self.policy.is_allowed_package(name):
 				return True
 			frame = frame.f_back
 		return False
 
-	def note(self, finding):
+	def _event(self, kind, target):
+		mark = self.late_mark()
+		if mark is not None:
+			return rules.Event(kind, str(target), *self._late_culprit(mark), late=True)
+		return rules.Event(kind, str(target), self._culprit_module(), self.caller_allowed())
+
+	def would_refuse(self, kind, target):
+		"""The policy's answer without recording anything."""
+		return rules.refuses(self.policy.decide(self._event(kind, target)))
+
+	def report(self, kind, target, finding):
+		"""Hand something a package did to the policy and record it if it is a
+		finding. True if the operation must be refused."""
+		event = self._event(kind, target)
+		action = self.policy.decide(event)
+		if action == rules.ALLOW:
+			return False
+		if action == rules.RECORD:
+			# A dump that is let through reads every variable one by one: one finding.
+			if kind == rules.ENV_DUMP:
+				self.dumped.update((event.culprit, name) for name in target.split(", "))
+			elif kind == rules.ENV_READ and (event.culprit, target) in self.dumped:
+				return False
+		if event.late:
+			self._note_late(event, finding, action)
+		else:
+			self._note(event, finding, action)
+		return rules.refuses(action)
+
+	def _note_late(self, event, finding, action):
+		"""The import is over and cannot fail any more: tell the user, once."""
+		package = self._thread.mark.package
+		key = (package, event.culprit, finding)
+		with self._lock:
+			if key in self.late_reported:
+				return
+			# bounded: a thread may connect to ever new addresses
+			self.late_reported = (self.late_reported if len(self.late_reported) < 1000 else frozenset()) | {key}
+		if event.kind not in rules.NETWORK_KINDS:  # those are only worth a log line
+			outcome = {rules.BLOCK: "refused", rules.HIDE: "hidden from the package"}.get(action, "not blocked (monitor mode)")
+			_log(f"⛔ [Supply-Chain-Guard] a thread of {event.culprit}, after the import of {package}: {finding}: {outcome}")
+		self._log_finding(package, event, action)
+
+	def _log_finding(self, imported, event, action):
+		if self.log:
+			self.log.write("finding", **{"import": imported}, culprit=event.culprit, kind=event.kind,
+						   target=event.target, action=action, after_import=event.late)
+
+	def _note(self, event, finding, action):
 		"""Record a finding once, naming the module that caused it when that is not
 		the module being imported (a dependency, or a thread's target)."""
-		culprit = self._culprit_module()
-		if culprit not in self.culprits:
-			self.culprits.append(culprit)
-		if culprit != self.top_level_module:
-			finding += f" (in {culprit})"
-		if finding not in self.detected_in_chain:
-			self.detected_in_chain.append(finding)
+		if action == rules.BLOCK and event.culprit not in self.culprits:
+			self.culprits += (event.culprit,)
+		if event.culprit != self.top_level_module:
+			finding += f" (in {event.culprit})"
+		findings = self.detected_in_chain if action == rules.BLOCK else self.recorded
+		if finding not in findings:
+			if action == rules.BLOCK:
+				self.detected_in_chain += (finding,)
+			else:
+				self.recorded += (finding,)
+			self._log_finding(self.top_level_module, event, action)
+
+	def log_import(self, name, error):
+		if self.log:
+			self.log.write("import", **{"import": name}, error=error,
+						   result=("blocked" if self.detected_in_chain else
+								   "recorded" if self.recorded else "clean"),
+						   findings=len(self.detected_in_chain) + len(self.recorded))
 
 	def quarantine(self, blocked_import, summary):
 		"""Roll back a blocked import: drop the culprits and the blocked module from
@@ -459,87 +772,109 @@ class SafeImportHook:
 			self.quarantined[name] = (f"the import of {blocked_import} was blocked ({summary})", hint)
 		_purge_modules(names)
 
-	def _block(self, finding, message):
-		"""Record the finding once and refuse the operation (unless an allowed
-		package is doing it)."""
-		if self.caller_allowed():
-			return
-		self.note(finding)
-		raise PermissionError(message)
+	def _check(self, kind, target, finding, message):
+		"""Report an operation and refuse it if the policy says so."""
+		if self.report(kind, target, finding):
+			raise PermissionError(message)
 
 	def audit_hook(self, event, args):
-		if not self.top_level_module:
+		if self.top_level_module is None and not self.package_threads:  # the common case, fast
 			return
-		# The application's own threads (alive before the import began) are not
-		# restricted; the importing thread and threads it spawned are.
-		if threading.get_ident() in self.exempt_threads:
+		# The application's own threads are not restricted; the importing thread and
+		# the threads the package started are, the latter also after the import.
+		if not self.watching():
+			return
+		if self.log and self.log.busy:  # the guard's own write to its log
 			return
 
 		if event in _PROCESS_EVENTS:
 			command = _process_target(event, args)
-			self._block(f"process execution ({command})",
+			self._check(rules.PROCESS, command, f"process execution ({command})",
 						f"ChainGuard: OS command execution blocked: {command}")
 
 		elif event == "socket.connect":
 			address = args[1] if len(args) > 1 else args[0]
-			self._block(f"network connection to {address}",
+			self._check(rules.NET_CONNECT, _address(address), f"network connection to {address}",
 						f"ChainGuard: Network connection blocked to {address}")
 
 		elif event in _SEND_EVENTS:
 			address = args[1] if len(args) > 1 else None
-			self._block(f"network send to {address}",
+			self._check(rules.NET_SEND, _address(address), f"network send to {address}",
 						f"ChainGuard: Network send blocked to {address}")
 
 		elif event in _DNS_EVENTS:
 			host = args[0] if args else None
 			if _is_dns_name(host):
 				name = os.fsdecode(host) if isinstance(host, bytes) else host
-				self._block(f"DNS lookup of {name}", f"ChainGuard: DNS lookup blocked: {name}")
+				self._check(rules.NET_DNS, name, f"DNS lookup of {name}",
+							f"ChainGuard: DNS lookup blocked: {name}")
 
-		elif event in _CONFIG_TOUCH_EVENTS:
-			# remove/truncate act on args[0]; rename on both ends; symlink/link create args[1]
-			candidates = args[1:2] if event in ("os.symlink", "os.link") else (
-				args[:2] if event == "os.rename" else args[:1])
+		elif event == "socket.gethostbyaddr":
+			# Given a name instead of an address, it is a forward lookup of that name.
+			# Asking for this machine's own name (socket.getfqdn()) gives nothing away.
+			if _is_dns_name(args[0]) and args[0] != _own_hostname():
+				self._check(rules.NET_DNS, args[0], f"DNS lookup of {args[0]}",
+							f"ChainGuard: DNS lookup blocked: {args[0]}")
+
+		elif event in _NATIVE_LOOKUP_EVENTS:
+			name = os.fsdecode(args[1]) if isinstance(args[1], bytes) else args[1]
+			if name in rules.NATIVE_FUNCTIONS:
+				self._check(rules.NATIVE, name, f"native function {name} (ctypes)",
+							f"ChainGuard: access to the C function {name} blocked")
+
+		elif event in _ENV_CHANGE_EVENTS:
+			name = os.fsdecode(args[0]) if isinstance(args[0], bytes) else args[0]
+			if name in rules.GUARD_ENV_VARS:
+				verb = "set" if event == "os.putenv" else "delete"
+				self._check(rules.GUARD_MODIFY, name, f"{verb} guard variable {name}",
+							f"ChainGuard: changing {name} blocked")
+
+		elif event in _PATH_CHANGE_EVENTS:
+			# remove/truncate act on args[0]; rename and link on both ends (either would
+			# give the file a second, unprotected name); symlink creates args[1]
+			candidates = args[1:2] if event == "os.symlink" else (
+				args[:2] if event in ("os.rename", "os.link") else args[:1])
 			for path in candidates:
-				if _is_guard_config(path):
-					self._block(f"modify guard config {os.fsdecode(path)}",
+				if _is_guard_file(path, self.policy):
+					self._check(rules.GUARD_MODIFY, os.fsdecode(path), f"modify guard file {os.fsdecode(path)}",
 								f"ChainGuard: modifying {os.fsdecode(path)} blocked")
 					break
+				self._check_path(rules.FILE_CHANGE, path, _PATH_CHANGE_EVENTS[event])
+
+		elif event in ("os.listdir", "os.scandir"):
+			self._check_path(rules.FILE_LIST, args[0], "list directory")
+
+		elif event == "sqlite3.connect":  # opens the file without an `open` event
+			self._check_path(rules.FILE_OPEN, _sqlite_path(args[0]), "read file")
 
 		elif event == "open":
 			# Fired by open(), io.open, os.open and pathlib *before* the file is
 			# opened, so a sensitive file is refused instead of read-then-reported.
 			path = args[0]
-			if isinstance(path, int):  # an already open file descriptor
-				return
-			try:
-				path_str = os.path.expanduser(os.fsdecode(path))
-			except TypeError:
-				return
 			# The guard's own config must not be edited while code is being imported.
 			if (_opens_for_write(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
-					and _is_guard_config(path_str)):
-				self._block(f"modify guard config {path_str}", f"ChainGuard: modifying {path_str} blocked")
+					and _is_guard_file(path, self.policy)):
+				name = os.fsdecode(path)
+				self._check(rules.GUARD_MODIFY, name, f"modify guard file {name}",
+							f"ChainGuard: modifying {name} blocked")
 				return
-			# The event carries the path as the caller wrote it, so also check where
-			# it really points: a relative path after os.chdir(), a symlink, "..".
-			real = os.path.realpath(path_str)
-			for danger in DANGEROUS_PATHS:
-				if danger in path_str or danger in real:
-					finding = f"read file {path_str}"
-					if real != path_str:
-						finding += f" (-> {real})"
-					self._block(finding, f"ChainGuard: reading {path_str} blocked")
-					return
+			self._check_path(rules.FILE_OPEN, path, "read file")
+
+	def _check_path(self, kind, path, verb):
+		"""Check one path against the protected ones."""
+		spellings = _spellings(path)
+		if spellings is None or not self.policy.is_protected_path(*spellings):
+			return
+		raw, real = spellings
+		finding = f"{verb} {raw}" + (f" (-> {real})" if real != raw else "")
+		self._check(kind, real, finding, f"ChainGuard: {verb} {raw} blocked")
 
 	def find_spec(self, fullname, path=None, target=None):
 		if fullname in sys.builtin_module_names:
 			return None
-		# Exact top-level names only (with their submodules): a prefix test let any
-		# package called `_x`, `pipx...` or `setuptools_x` skip the guard entirely.
-		if fullname.partition('.')[0] in _EXEMPT_TOP_LEVEL:
+		if fullname.partition('.')[0] == __name__:  # the guard itself
 			return None
-		if _is_allowed(fullname):
+		if self.policy.is_allowed_package(fullname):
 			return None
 		for name, (reason, hint) in self.quarantined.items():
 			if fullname == name or fullname.startswith(name + "."):
@@ -578,11 +913,21 @@ def install():
 	if os.environ.get("CHAIN_GUARD_BYPASS") == "1":
 		return
 
-	hook = SafeImportHook()
+	log = JsonLog(POLICY.log_file, _warn) if POLICY.log_file else None
+	if log:
+		POLICY.guard_files.add(log.path)
+		log.write("start", mode=POLICY.mode, python=sys.version.split()[0])
+
+	POLICY.freeze()
+	hook = SafeImportHook(POLICY, log)
 	if not any(isinstance(h, SafeImportHook) for h in sys.meta_path):
 		sys.meta_path.insert(0, hook)
 		sys.addaudithook(hook.audit_hook)
-		_log("✅ Supply Chain Guard installed")
+		_watch_fork_exec(hook)
+		_watch_thread_starts(hook)
+		_log("✅ Supply Chain Guard installed" + (
+			" in MONITOR mode: findings are reported, nothing is blocked"
+			if POLICY.mode == rules.MONITOR else ""))
 		_guard_installed = True
 
 

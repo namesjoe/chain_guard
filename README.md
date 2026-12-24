@@ -14,14 +14,15 @@ PyPI: <https://pypi.org/project/supply-chain-guard/>
 
 ## Features
 
-- **Secret environment variables are hidden, not just logged.** While a third-party package is being imported, `os.environ` (and `os.environb`, the raw `posix.environ`) is replaced by a proxy that hides the protected variables (for example `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `DATABASE_URL`) from `os.environ[...]`, `.get()`, `os.getenv`, `in`, `.items()`, `.copy()` and iteration. The package never receives the value; the attempt blocks the import.
-- **Sensitive files are blocked before they are read.** Opening a protected path (`~/.ssh`, `~/.aws`, `~/.kube`, `/proc/self/environ`, ...) through `open`, `pathlib`, `io.open`, `os.open` or `shutil` raises `PermissionError` from the `open` audit event, before the file is opened. Paths are compared after `realpath`, so `chdir`, symlinks and `..` do not help.
-- **Network and processes are blocked during import.** `socket.connect`, `sendto`/`sendmsg` (UDP), forward DNS lookups (`getaddrinfo`, `gethostbyname`), `os.system`, `subprocess`, `exec*`, `spawn`, `fork` and `forkpty`.
+- **Secret environment variables are hidden, not just logged.** While a third-party package is being imported, `os.environ` (and `os.environb`, the raw `posix.environ`) is replaced by a proxy that hides the protected variables (for example `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `DATABASE_URL`) from `os.environ[...]`, `.get()`, `os.getenv`, `in`, `.items()`, `.copy()` and iteration. The package never receives the value. Asking for a protected variable by name blocks the import; walking the whole environment, as many ordinary libraries do, only leaves the protected variables out and is reported.
+- **Sensitive files are blocked before they are read.** Opening a protected path (`~/.ssh`, `~/.aws`, `~/.kube`, `/proc/self/environ`, ...) through `open`, `pathlib`, `io.open`, `os.open` or `shutil` raises `PermissionError` from the `open` audit event, before the file is opened. Paths are compared after `realpath`, so `chdir`, symlinks and `..` do not help. Moving, hard-linking, deleting or listing a protected path and opening it with `sqlite3.connect` are blocked too.
+- **Network and processes are blocked during import.** `socket.connect`, `sendto`/`sendmsg` (UDP), forward DNS lookups (`getaddrinfo`, `gethostbyname`), `os.system`, `subprocess`, `multiprocessing`, `exec*`, `spawn`, `fork` and `forkpty`. Looking up C functions that would go around the guard (`getenv`, `open`, `system`, ...) through `ctypes` is blocked as well.
 - **Dependency chains and culprit naming.** Imports triggered by the package happen inside the same watched window. The message names the package whose code did it, not just the one you imported. Only modules loaded in that window can be blamed, so a malicious package cannot frame a library that was already loaded.
 - **Blocked imports are rolled back.** The culprit and the blocked import are removed from `sys.modules` and refused for the rest of the process.
 - **Per-package allowlist.** `CHAIN_GUARD_ALLOW` or `allowed_packages` in the file named by `GUARD_CONFIG_PATH`; the block message tells you exactly how.
-- **The guard protects its own config.** A package cannot rewrite, delete or plant `.guardrc` (or the `GUARD_CONFIG_PATH` file) while it is imported, and `allowed_packages` is not trusted from a `.guardrc` in the working directory.
-- **Thread-aware.** Threads that were already running before the import (your application's) are not restricted; the importing thread and threads the package starts are.
+- **Monitor mode and a JSON log.** `CHAIN_GUARD_MODE=monitor` reports what packages do without blocking anything; `CHAIN_GUARD_LOG` writes every finding as a JSON line. See [Monitor mode](#monitor-mode-and-the-json-log).
+- **The guard protects its own config.** A package cannot rewrite, delete or plant `.guardrc` (or the `GUARD_CONFIG_PATH` file) while it is imported, and `allowed_packages` is not trusted from a `.guardrc` in the working directory. It cannot set or delete the `CHAIN_GUARD_*` and `GUARD_CONFIG_PATH` variables either, so child processes keep their protection.
+- **Thread-aware.** Your application's threads are not restricted; the importing thread and the threads the package starts are. Threads a package leaves running stay restricted **after** the import: they cannot reach protected variables, protected files, processes or the guard itself. Their network use is allowed and only written to the JSON log.
 - **Quiet on stdout, loud on mistakes.** Status goes to stderr; a broken config is a warning, not silence.
 - **Configurable** (`.guardrc`, `GUARD_CONFIG_PATH`) and **dependency-free**.
 
@@ -148,6 +149,34 @@ or in the JSON file that `GUARD_CONFIG_PATH` points to:
 
 - After a block, the culprit and the blocked import are refused for the rest of the process (`blocked earlier`), because their code must not run again unchecked. Restarting alone does not help: the same package is blocked again until it is allowed.
 
+### Monitor mode and the JSON log
+
+To see what your dependencies do before you let the guard block them:
+
+```bash
+export CHAIN_GUARD_MODE=monitor             # default: enforce
+export CHAIN_GUARD_LOG=/path/to/guard.jsonl # optional, works in both modes
+```
+
+or `"mode"` and `"log_file"` in the file that `GUARD_CONFIG_PATH` points to (the environment variables win).
+
+> **Monitor mode does not protect you.** Packages get the real secrets, files, network and processes. Use it only with packages you already run.
+
+- Nothing is blocked or quarantined, with one exception: changing the guard itself (its config, log, environment variables or import hook) is still refused and fails the import.
+- An unknown mode is reported as a warning and treated as `enforce`.
+- Like `allowed_packages`, both settings are ignored with a warning in a `.guardrc` found in the working directory: a package could have written it.
+
+The log gets one JSON object per line. A finding is written before the package goes on, so it survives a package that kills the process:
+
+```json
+{"v": 1, "type": "finding", "time": "2026-12-22T20:48:47+00:00", "pid": 9364, "import": "git", "culprit": "git.cmd", "kind": "process", "target": "git", "action": "record", "after_import": false}
+{"v": 1, "type": "import", "time": "2026-12-22T20:48:47+00:00", "pid": 9364, "import": "git", "error": null, "result": "recorded", "findings": 1}
+```
+
+- `type`: `start` (once per process), `finding`, `import` (when an outermost import ends).
+- `kind`: `env.read`, `env.dump`, `env.write`, `env.delete`, `file.open`, `file.list`, `file.change`, `guard.modify`, `process`, `native` (a C function through `ctypes`), `net.connect`, `net.send`, `net.dns`. `action`: `block`, `hide` (an environment dump without the protected variables) or `record`. `after_import` is true for a finding in a thread the package left running. `result`: `clean`, `recorded` (findings, but the import went on) or `blocked`.
+- Values of variables and contents of files are never logged, but targets are: paths, host names, and the full command line of `os.system`. The file is created readable by its owner only.
+
 ## What happens on detection
 
 If a watched package reads a listed variable or path, runs a process or opens a socket during import, the import fails:
@@ -159,7 +188,7 @@ ImportError: ⛔ malware_pkg blocked!
    To allow malware_pkg (only if you trust it), either: ...
 ```
 
-Packages that do none of this are reported as `✅ Safe`. All guard messages are written to **stderr**, so stdout stays clean for programs that use it as a data channel. If stderr is closed or missing, the guard stays silent instead of failing.
+Packages that do none of this are reported as `✅ Safe`. If a package walked the whole environment, the line below it lists the protected variables that were hidden. All guard messages are written to **stderr**, so stdout stays clean for programs that use it as a data channel. If stderr is closed or missing, the guard stays silent instead of failing.
 
 ## How it works
 
@@ -175,9 +204,9 @@ graph TD
     F -->|No| H["Package stays loaded"]
 ```
 
-1. `SafeImportHook` is inserted at the front of `sys.meta_path`. For every module that is not part of the standard library (and not allowed or exempt) it wraps the loader in a `SafeLoader`. Modules blocked earlier are refused.
+1. `SafeImportHook` is inserted at the front of `sys.meta_path`. For every module that is not part of the standard library (and not allowed) it wraps the loader in a `SafeLoader`. Modules blocked earlier are refused.
 2. When the outermost third-party import starts, `SafeLoader` opens a window: it swaps `os.environ`, `os.environb` and `posix.environ` for a proxy that hides protected variables and records attempts. Nested imports run inside the same window.
-3. A PEP 578 audit hook (`sys.addaudithook`) handles `open` (protected paths, and writes to the guard's config), socket connect/send, DNS, process and file-removal events for the importing thread and threads started during the import. Because the `open` event fires before the file is opened, the content never reaches the package.
+3. A PEP 578 audit hook (`sys.addaudithook`) handles `open` (protected paths, and writes to the guard's config), socket connect/send, DNS, process and file-removal events for the importing thread and the threads the package starts, the latter for as long as they run. Because the `open` event fires before the file is opened, the content never reaches the package.
 4. When the import finishes the proxy is removed. If anything was recorded, the culprit (found from the call stack, restricted to modules loaded in this window) and the blocked import are purged from `sys.modules`, quarantined, and `ImportError` is raised.
 
 Standard-library modules are recognized by their location (the interpreter's stdlib directory from `sysconfig`), so packages in `site-packages` or Debian/Ubuntu `dist-packages` are watched the same way.
@@ -188,16 +217,16 @@ Standard-library modules are recognized by their location (the interpreter's std
 
 - read well-known secret environment variables by any Python route (`os.environ[...]`, `.get`, `os.getenv`, `.items()`, `.copy()`, `dict(os.environ)`, `posix.environ`, `/proc/self/environ`);
 - read well-known credential files by any Python route (`open`, `pathlib`, `io.open`, `os.open`), including through symlinks and relative paths;
-- start processes (`os.system`, `subprocess`, `exec*`, `spawn`, `fork`);
+- start processes (`os.system`, `subprocess`, `multiprocessing`, `exec*`, `spawn`, `fork`);
 - connect, send UDP or resolve DNS names to carry data out;
-- try to allow themselves by editing the guard's config.
+- try to allow themselves by editing the guard's config, or switch the guard off with a plain assignment.
 
 **Out of scope.**
 
 - Targeted attackers who know about this tool.
 - Anything that runs before the guard is imported, including other `.pth` files and `sitecustomize`.
-- Native code (C extensions, `ctypes`).
-- Behavior after the import has finished (functions called later, `atexit` handlers, the application's own threads).
+- Native code (C extensions; `ctypes` beyond a check of function names).
+- Behavior after the import has finished (functions the application calls later, `atexit` handlers, timers and callbacks that run on the application's own threads). Threads the package started during the import are the exception: they stay restricted, except for the network.
 - The installation and build stage (`setup.py`, build backends, wheels). Nothing is analyzed before a package is installed.
 - Compromised releases whose source looks clean at import time.
 
@@ -205,12 +234,16 @@ Standard-library modules are recognized by their location (the interpreter's std
 
 Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypasses.py`):
 
-- **Native code bypasses Python's audit events.** `ctypes` (for example `ctypes.CDLL(None).open(...)`) and C extensions reach files, network and processes with no Python event. This cannot be closed from inside the process; it needs an OS-level layer (seccomp, Landlock, an egress filter). Tracked by `test_ctypes_libc_open`.
+- **Variables that are not on the list are visible.** A package that copies the whole environment during import gets every variable except the protected ones, and the import is not blocked for that alone. Sending the copy out during the import is blocked, sending it later is not. Add your own secrets to `blocked_env_vars`.
+- **An incomplete copy may stay in the package.** A package that copies the environment at import and uses the copy later will not find the protected variables in it. Allow the package if it needs them.
+- **Native code bypasses Python's audit events.** C extensions reach files, network and processes with no Python event. For `ctypes` the guard checks the names of the functions looked up, which stops `ctypes.CDLL(None).getenv` but not a call through a raw address (`test_libc_function_by_address`). This cannot be closed from inside the process; it needs an OS-level layer (seccomp, Landlock, an egress filter).
 - **Pre-connected sockets.** `send()` on a socket that was connected before the window raises no event (`test_send_on_preconnected_socket`).
-- **Not a security boundary.** A package running in the same process can modify or disable the guard (`test_package_can_disable_the_hook`).
-- **Import time only.** Nothing is watched once the import has finished. A package can also edit `.guardrc` after import, outside the window.
-- **Weak spots in file matching.** `blocked_paths` match as substrings (a directory like `.sshfoo` also matches); `sqlite3.connect` opens files without an `open` event; listing a protected directory is not blocked.
-- **Name exemptions.** The top-level modules `pip`, `setuptools` and `_distutils_hack` (with submodules) are never wrapped, so the installer toolchain keeps working. They are matched by exact name: a package that ships a top-level module with one of these exact names is exempt too. Checking where a module was loaded from would be stricter.
+- **Not a security boundary.** Plain attempts to switch the guard off (assigning to its policy or hook, removing it from `sys.meta_path`) are refused, but code running in the same process can still find a way (`test_package_can_disable_the_hook`).
+- **Import time only.** Once the import has finished, only the threads the package left running are watched. Code that runs later on the application's threads (`atexit`, signal timers, callbacks) is not.
+- **Threads left running can use the network.** Otherwise honest background threads (telemetry, for example) would break. Variables that are not on the list can leave this way; the connection is in the JSON log if one is configured.
+- **A refusal after the import cannot fail the import.** The operation is refused inside the thread (`PermissionError` or `KeyError`) and reported on stderr; the package stays loaded. If a package's thread runs your callback in its own loop, the callback is restricted too: allow the package.
+- **Changes after the import.** A package can also edit `.guardrc` after import, outside the window.
+- **Weak spots in file matching.** `blocked_paths` match as substrings (a directory like `.sshfoo` also matches); SQL `ATTACH` opens a second SQLite file unseen (`test_sqlite_attach`).
 - **Benign dependencies stay loaded.** After a block, the culprit and the blocked import are removed, but unrelated dependencies they imported remain (re-importing a C extension such as numpy is unsafe).
 - **Writing to a protected variable blocks the import.** `os.environ['DATABASE_URL'] = ...` by a package (as `python-dotenv` does) is treated as a finding; the write itself is ignored.
 - **False positives.** Your own modules are watched too: application code that reads `DATABASE_URL` at import time is blocked. Allow it per package (see above); there are no finer-grained policies yet.
@@ -221,10 +254,10 @@ Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypas
 
 Planned work, in rough priority order:
 
-1. Per-package capability policies (allow only a given variable, path or host per package, not the whole guard) with `monitor` and `enforce` modes.
+1. Per-package capability policies (allow only a given variable, path or host per package, not the whole guard).
 2. An OS-level export of the rules (seccomp/Landlock/egress filter) for native code.
 3. A pre-install scanner for sdist/wheel artifacts that does not execute code: build-hook analysis, binary and high-entropy files, and a comparison of release artifacts with the source repository tag.
-4. Structured (JSON) events and a benchmark on malicious-package datasets and popular clean packages.
+4. A benchmark on malicious-package datasets and popular clean packages.
 
 ## Development
 

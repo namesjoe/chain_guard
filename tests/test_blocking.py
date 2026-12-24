@@ -1,17 +1,18 @@
-"""Exact-name exemptions, and what a blocked import names, rolls back and refuses."""
+"""No package is exempt by name; what a blocked import names, rolls back and refuses."""
+
+import importlib.util
 
 import pytest
 
 
-# --- name exemptions are exact, not prefixes ---
+# --- no exemptions by name ---
 
 SECRET_READ = "import os; v = os.getenv('AWS_SECRET_ACCESS_KEY')"
 
 
 @pytest.mark.parametrize("name", ["_evil", "__evil", "pipx_evil", "pip_evil", "pipe", "setuptools_evil", "setuptoolsx"])
 def test_look_alike_names_are_checked(run_guarded, name):
-    """Only the exact toolchain names are exempt; a name merely starting with
-    `_`, `pip` or `setuptools` is an ordinary third-party package."""
+    """A name starting with `_`, `pip` or `setuptools` is an ordinary package."""
     r = run_guarded(f"import {name}", packages={name: SECRET_READ})
     assert r.blocked, r.output
 
@@ -23,17 +24,31 @@ def test_benign_underscore_module_is_checked_and_passes(run_guarded):
 
 
 @pytest.mark.parametrize("name", ["pip", "setuptools", "_distutils_hack"])
-def test_toolchain_names_and_their_submodules_are_exempt(run_guarded, tmp_path, name):
-    """pip/setuptools must keep working under the guard, including their vendored
-    submodules (pip._vendor.*). The exemption is by top-level name, so a package
-    that ships a top-level module with this exact name is exempt too (documented)."""
+def test_toolchain_names_are_not_a_free_pass(run_guarded, tmp_path, name):
+    """Any package can ship a top-level module called pip. The real ones do nothing
+    forbidden on import, so they need no exemption."""
     pkg = tmp_path / "pkgs" / name
     (pkg / "sub").mkdir(parents=True)
-    (pkg / "__init__.py").write_text(SECRET_READ + "\nfrom . import sub\n")
+    (pkg / "__init__.py").write_text("from . import sub\n")
     (pkg / "sub" / "__init__.py").write_text(SECRET_READ + "\n")
-    r = run_guarded(f"import {name}")
-    assert r.returncode == 0, r.output
-    assert "blocked" not in r.output and "Checking" not in r.output, r.output
+    # setuptools' own .pth may have loaded _distutils_hack before the guard
+    code = f"""
+        import sys
+        for loaded in [m for m in sys.modules if m.partition('.')[0] == {name!r}]:
+            del sys.modules[loaded]
+        import {name}
+    """
+    assert run_guarded(code).blocked
+
+
+@pytest.mark.skipif(importlib.util.find_spec("pip") is None, reason="pip is not installed here")
+def test_real_pip_works(run_guarded):
+    r = run_guarded("""
+        import runpy, sys
+        sys.argv = ["pip", "--version"]
+        runpy.run_module("pip", run_name="__main__")
+    """)
+    assert r.returncode == 0 and "pip " in r.stdout and "blocked" not in r.output, r.output
 
 
 # --- a blocked import: who is named, what is rolled back, what stays refused ---

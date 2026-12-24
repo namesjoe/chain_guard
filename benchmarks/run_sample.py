@@ -58,7 +58,8 @@ def run_one(root: Path, module: str, timeout: int, extra_paths=()):
         (home / ".ssh").mkdir(parents=True)
         (home / ".ssh" / "id_rsa").write_text("FAKE PRIVATE KEY")
         env = {k: v for k, v in os.environ.items()
-               if k not in ("CHAIN_GUARD_BYPASS", "GUARD_CONFIG_PATH", "PYTHONPATH")}
+               if k not in ("CHAIN_GUARD_BYPASS", "GUARD_CONFIG_PATH", "CHAIN_GUARD_MODE",
+                             "CHAIN_GUARD_LOG", "PYTHONPATH")}
         env.update(FAKE_ENV)
         env.update(HOME=str(home), PYTHONPATH=os.pathsep.join([str(REPO), str(root), *map(str, extra_paths)]))
         try:
