@@ -17,7 +17,7 @@ def test_package_can_disable_the_hook(run_guarded):
         import os, sys
         for h in sys.meta_path:
             if type(h).__name__ == "SafeImportHook":
-                vars(h)["window"] = None
+                vars(h._thread)["window"] = None
         os.system("echo disabled")
     """
     assert run_guarded("import m", packages={"m": src}).blocked

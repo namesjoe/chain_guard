@@ -6,10 +6,13 @@ HOOK = "next(h for h in sys.meta_path if type(h).__name__ == 'SafeImportHook')"
 
 
 @pytest.mark.parametrize("attack", [
-    f"{HOOK}.window = None",
-    f"setattr({HOOK}, 'window', None)",
-    f"{HOOK}.window.thread = None",
-    f"{HOOK}.window.caller_allowed = lambda: True",
+    f"{HOOK}.open_windows = ()",
+    f"setattr({HOOK}, 'open_windows', ())",
+    f"{HOOK}._thread.window = None",
+    f"del {HOOK}._thread.window",
+    f"{HOOK}._thread = None",
+    f"{HOOK}.current_window().open = False",
+    f"{HOOK}.current_window().caller_allowed = lambda: True",
     f"{HOOK}.report = lambda *a: False",
     f"{HOOK}.policy = None",
     "supply_chain_guard.POLICY.mode = 'monitor'",
@@ -40,7 +43,7 @@ def test_findings_cannot_be_erased(run_guarded, attack):
     src = f"""
         import os, sys
         os.environ.get('GITHUB_TOKEN')
-        window = {HOOK}.window
+        window = {HOOK}.current_window()
         assert window.blocked
         try:
             {attack}
@@ -91,7 +94,7 @@ def test_package_cannot_clear_what_was_recorded(run_guarded):
     src = f"""
         import os, sys
         os.environ['GITHUB_TOKEN'] = 'x'
-        recorded = {HOOK}.window.recorded
+        recorded = {HOOK}.current_window().recorded
         assert recorded
         if hasattr(recorded, 'clear'):
             recorded.clear()
