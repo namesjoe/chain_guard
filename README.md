@@ -175,7 +175,7 @@ The log gets one JSON object per line. A finding is written before the package g
 ```
 
 - `type`: `start` (once per process), `finding`, `import` (when an outermost import ends).
-- `kind`: `env.read`, `env.dump`, `env.exists`, `env.write`, `env.delete`, `file.open`, `file.list`, `file.change`, `guard.modify`, `process`, `native` (a C function through `ctypes`), `net.connect`, `net.send`, `net.dns`. `action`: `block`, `hide` (an environment dump without the protected variables), `ignore` (a dropped write to a protected variable) or `record`. `after_import` is true for a finding in a thread the package left running. `result`: `clean`, `recorded` (findings, but the import went on) or `blocked`.
+- `kind`: `env.read`, `env.dump`, `env.exists`, `env.write`, `env.delete`, `file.open`, `file.list`, `file.change`, `guard.modify`, `process`, `native` (a C function through `ctypes`), `net.connect`, `net.send`, `net.dns`. `action`: `block`, `hide` (an environment dump without the protected variables), `ignore` (a dropped write to a protected variable), `refuse` (a program that only lists fonts, see below) or `record`. `after_import` is true for a finding in a thread the package left running. `result`: `clean`, `recorded` (findings, but the import went on) or `blocked`.
 - Values of variables and contents of files are never logged, but targets are: paths, host names, and the full command line of `os.system`. The file is created readable by its owner only.
 
 ## What happens on detection
@@ -189,7 +189,7 @@ ImportError: ⛔ malware_pkg blocked!
    To allow malware_pkg (only if you trust it), either: ...
 ```
 
-Packages that do none of this are reported as `✅ Safe`. If a package walked the whole environment, the line below it lists the protected variables that were hidden; ignored writes and presence checks are listed the same way. All guard messages are written to **stderr**, so stdout stays clean for programs that use it as a data channel. If stderr is closed or missing, the guard stays silent instead of failing.
+Packages that do none of this are reported as `✅ Safe`. If a package walked the whole environment, the line below it lists the protected variables that were hidden; ignored writes and presence checks are listed the same way. So are attempts to start `fc-list` or `system_profiler`, which `matplotlib` uses to find fonts: they are refused, but do not fail the import. All guard messages are written to **stderr**, so stdout stays clean for programs that use it as a data channel. If stderr is closed or missing, the guard stays silent instead of failing.
 
 ## How it works
 
@@ -246,7 +246,8 @@ Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypas
 - **A refusal after the import cannot fail the import.** The operation is refused inside the thread (`PermissionError` or `KeyError`) and reported on stderr; the package stays loaded. If a package's thread runs your callback in its own loop, the callback is restricted too, and so is a task you give to a pool whose threads the package started during its import (a pool that starts its threads when you submit work is fine): allow the package.
 - **Changes after the import.** A package can also edit `.guardrc` after import, outside the window.
 - **Weak spots in file matching.** `blocked_paths` match as substrings (a directory like `.sshfoo` also matches); SQL `ATTACH` opens a second SQLite file unseen (`test_sqlite_attach`).
-- **Popular packages that run a program on import are blocked.** Of 100 popular PyPI packages (`benchmarks/popular/`, Python 3.12 on Linux, import only), two are blocked: GitPython runs `git` on import, and `matplotlib.pyplot` runs `fc-list` on its first import, while there is no font cache. Use `CHAIN_GUARD_ALLOW=git` or `CHAIN_GUARD_ALLOW=matplotlib`.
+- **Popular packages that run a program on import are blocked.** Of 100 popular PyPI packages (`benchmarks/popular/`, Python 3.12 on Linux, import only), one is blocked: GitPython runs `git` on import. Use `CHAIN_GUARD_ALLOW=git`.
+- **`matplotlib` may miss fonts.** The guard does not let it run `fc-list` or `system_profiler`, so it finds only fonts in the standard directories and keeps that list in its cache. If a font is missing, set `CHAIN_GUARD_ALLOW=matplotlib` and delete the `fontlist-*.json` file in `matplotlib.get_cachedir()`.
 - **Benign dependencies stay loaded.** After a block, the culprit and the blocked import are removed, but unrelated dependencies they imported remain (re-importing a C extension such as numpy is unsafe).
 - **Writes to protected variables are dropped.** A package that sets `DATABASE_URL` during its import (for example by calling `load_dotenv()`) does not get it set: the write is ignored and reported. Load `.env` files from your application, or allow the package.
 - **Names of protected variables are not secret.** `'GITHUB_TOKEN' in os.environ` tells a package that the variable is set, never its value.

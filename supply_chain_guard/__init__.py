@@ -309,7 +309,7 @@ def _disable_module(module, name, reason):
 
 # What the user is told became of a finding.
 _OUTCOMES = {rules.BLOCK: "refused", rules.HIDE: "hidden from the package",
-			 rules.IGNORE: "ignored", rules.RECORD: "allowed"}
+			 rules.IGNORE: "ignored", rules.RECORD: "allowed", rules.REFUSE: "refused, the import goes on"}
 
 
 class _GuardedEnviron(MutableMapping):
