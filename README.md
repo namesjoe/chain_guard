@@ -50,21 +50,13 @@ Only packages imported **after** this line are watched.
 
 ### Option 2: protect a whole environment
 
-Write a `.pth` file into the environment's `site-packages`, so every Python process of that (virtual) environment loads the guard on startup:
-
 ```bash
-python -c "
-import os, site
-path = os.path.join(site.getsitepackages()[0], 'supply_chain_guard.pth')
-with open(path, 'w') as f:
-    f.write('import supply_chain_guard\n')
-print('Protection enabled:', path)
-"
+supply-chain-guard enable    # every Python process of this environment starts the guard
+supply-chain-guard status    # exit code 0: the guard starts, 1: it does not
+supply-chain-guard disable   # run this before you uninstall the package
 ```
 
-Run it with the interpreter (or activated virtual environment) you want to protect. To disable, delete that `.pth` file.
-
-The repository also contains `supply_chain_guard/setup_protection.sh`, which installs the package from PyPI and writes the same `.pth` file. It is not included in the published wheel.
+The command acts on the environment it is installed in, and `python -m supply_chain_guard_cli` on the one of that `python`. It writes `supply_chain_guard.pth` into `site-packages`, a file Python reads at every start, and then checks in a new process that the guard really starts. A package cannot change or delete that file while it is imported. Python started with `-S` does not read it.
 
 ### Option 3: protect a Jupyter server
 

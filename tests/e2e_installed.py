@@ -150,7 +150,16 @@ def main():
         else:
             failures += 1
             print(f"FAIL: {name}\n      rc={rc}\n      " + out.strip().replace("\n", "\n      "))
-    print(f"{len(SCENARIOS) - failures}/{len(SCENARIOS)} scenarios ok")
+    # The console script pip created; "status" changes nothing (0: enabled here, 1: not)
+    command = Path(sys.executable).parent / ("supply-chain-guard.exe" if os.name == "nt" else "supply-chain-guard")
+    if command.exists():
+        r = subprocess.run([str(command), "status"], capture_output=True, text=True)
+        works = r.returncode in (0, 1) and "nabled for" in r.stdout
+        failures += not works
+        print("ok:   the supply-chain-guard command" if works else f"FAIL: {command}: {r.stdout}{r.stderr}")
+    else:
+        print(f"skipped: no command next to this interpreter ({command})")
+    print(f"{failures} failures")
     return 1 if failures else 0
 
 

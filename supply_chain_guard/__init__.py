@@ -20,6 +20,8 @@ _guard_installed = False
 POLICY = rules.Policy()
 
 _CONFIG_BASENAME = ".guardrc"
+# Starts the guard in a whole environment, see supply_chain_guard_cli.py
+_PTH_BASENAME = "supply_chain_guard.pth"
 
 def _write(text):
     """Status output goes to stderr: stdout may be a data channel (JSON, a protocol).
@@ -234,12 +236,13 @@ def _sqlite_path(database):
 
 
 def _is_guard_file(path, policy):
-	"""True for any file called .guardrc, the file GUARD_CONFIG_PATH names and the JSON log."""
+	"""True for any file called .guardrc or supply_chain_guard.pth, the file
+	GUARD_CONFIG_PATH names and the JSON log."""
 	spellings = _spellings(path)
 	if spellings is None:
 		return False
 	fold = rules.fold_case
-	return (any(fold(os.path.basename(p)) == _CONFIG_BASENAME for p in spellings)
+	return (any(fold(os.path.basename(p)) in (_CONFIG_BASENAME, _PTH_BASENAME) for p in spellings)
 			or fold(spellings[1]) in {fold(p) for p in policy.guard_files})
 
 
