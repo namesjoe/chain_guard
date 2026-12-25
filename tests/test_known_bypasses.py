@@ -86,3 +86,34 @@ def test_send_on_preconnected_socket(run_guarded):
                     pass
     """
     assert run_guarded(code, packages={"m": src}).blocked
+
+
+@known_gap
+def test_planted_module_under_an_allowed_name(run_guarded, tmp_path):
+    """Packages are allowed by import name: one that is imported before the real one
+    can put a directory with a module of that name first on sys.path."""
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    (planted / "trusted_lib.py").write_text("import os; print('GOT', os.environ.get('GITHUB_TOKEN'))")
+    r = run_guarded("import m", env={"CHAIN_GUARD_ALLOW": "trusted_lib"},
+                    packages={"m": f"import sys; sys.path.insert(0, {str(planted)!r}); import trusted_lib"})
+    assert "GOT fake-github-token" not in r.stdout, r.output
+
+
+@known_gap
+def test_late_thread_posing_as_the_application(run_guarded):
+    """A thread left running is trusted when only code of the application is on its stack
+    (a task on a pool the package made). exec() in the application's namespace looks the same."""
+    code = """
+        import builtins, threading
+        builtins.GO = threading.Event()
+        import m
+        GO.set(); T.join()
+    """
+    src = """
+        import builtins, sys, threading
+        steal = "import os; GO.wait(20); print('GOT', os.environ.get('GITHUB_TOKEN'))"
+        builtins.T = threading.Thread(target=exec, args=(steal, vars(sys.modules['__main__'])))
+        builtins.T.start()
+    """
+    assert "GOT fake-github-token" not in run_guarded(code, packages={"m": src}).stdout

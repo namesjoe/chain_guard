@@ -130,8 +130,9 @@ or in the JSON file that `GUARD_CONFIG_PATH` points to:
 
 `allowed_packages` is **not honoured in a `.guardrc` found in the working directory** (it is ignored with a warning). Any code running in that directory can write the file, including a package during its own import, and would otherwise be able to allow itself on the next run. `CHAIN_GUARD_ALLOW` and the file named by `GUARD_CONFIG_PATH` are chosen by whoever starts the process. `blocked_env_vars` and `blocked_paths` can only make the guard stricter, so they are still read from `./.guardrc`.
 
-- An allowed package is **not wrapped and not restricted**: it sees the real environment variables, files and network. Only allow code you trust.
+- An allowed package is **not restricted**: it sees the real environment variables, files and network. Only allow code you trust.
 - `pkg` also allows `pkg.sub`. The allowed package's **own dependencies are still checked**.
+- An allowed package is recognised by the code Python loaded for it, not by its name alone: code that merely carries the name is not trusted (see [Limitations](#limitations) for what remains). If an allowed module runs other files through a helper library (as `django-split-settings` does), the helper is reported and must be allowed too.
 - The allowance also holds when the module is imported by a watched package (for example a framework importing your settings module). The package that does the importing is not excused for what it does itself.
 - The block message names the package that caused it and shows exactly this setting, for example:
 
@@ -239,7 +240,9 @@ Known gaps. Several are tracked as strict `xfail` tests (`tests/test_known_bypas
 - **Native code bypasses Python's audit events.** C extensions reach files, network and processes with no Python event. For `ctypes` the guard checks the names of the functions looked up, which stops `ctypes.CDLL(None).getenv` but not a call through a raw address (`test_libc_function_by_address`). This cannot be closed from inside the process; it needs an OS-level layer (seccomp, Landlock, an egress filter).
 - **Pre-connected sockets.** `send()` on a socket that was connected before the window raises no event (`test_send_on_preconnected_socket`).
 - **Not a security boundary.** Plain attempts to switch the guard off (assigning to its policy or hook, removing it from `sys.meta_path`) are refused, but code running in the same process can still find a way (`test_package_can_disable_the_hook`).
+- **Allowed names can be planted.** A package imported before an allowed one can put its own module of that name first on `sys.path`, and it is trusted (`test_planted_module_under_an_allowed_name`). Import allowed packages first.
 - **Import time only.** Once the import has finished, only the threads the package left running are watched. Code that runs later on the application's threads (`atexit`, signal timers, callbacks) is not.
+- **A thread left running can pose as the application.** It can run code inside the namespace of your own module and is then not restricted (`test_late_thread_posing_as_the_application`).
 - **Threads left running can use the network.** Otherwise honest background threads (telemetry, for example) would break. Variables that are not on the list can leave this way; the connection is in the JSON log if one is configured.
 - **A refusal after the import cannot fail the import.** The operation is refused inside the thread (`PermissionError` or `KeyError`) and reported on stderr; the package stays loaded. If a package's thread runs your callback in its own loop, the callback is restricted too: allow the package.
 - **Changes after the import.** A package can also edit `.guardrc` after import, outside the window.
