@@ -1,6 +1,6 @@
 {
- "commit": "7f8d683",
- "image": "python:3.12-slim aarch64",
+ "commit": "09e1cb0",
+ "image": "python:3.12-slim aarch64 with git",
  "top_level": [
   {
    "sample": "aiohttp",
@@ -572,11 +572,11 @@
   },
   {
    "sample": "gitpython",
-   "verdict": "blocked",
+   "verdict": "passed",
    "modules": [
     {
      "module": "git",
-     "outcome": "blocked",
+     "outcome": "passed",
      "findings": [
       {
        "kind": "env.dump",
@@ -586,16 +586,16 @@
        "after_import": false
       },
       {
-       "kind": "process",
-       "target": "git",
+       "kind": "process.version",
+       "target": "git version",
        "culprit": "git.cmd",
-       "action": "block",
+       "action": "record",
        "after_import": false
       }
      ],
-     "detail": "ocked!\\n   {msg}\\n   {hint}\")\nImportError: \u26d4 git blocked!\n   dump of env incl. AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY (in git.cmd) + process execution (git) (in git.cmd)\n   To allow git (only if you trust it), either:\n     - set CHAIN_GUARD_ALLOW=git before starting Python, or\n     - add \"allowed_packages\": [\"git\"] to the JSON file that\n       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n       trusted for this).\n   An allowed package is not monitored; its own dependencies still are.\n   Restarting without changing this blocks it again.",
+     "detail": "",
      "monitor": {
-      "outcome": "error",
+      "outcome": "passed",
       "findings": [
        {
         "kind": "env.dump",
@@ -612,7 +612,7 @@
         "after_import": false
        }
       ],
-      "detail": " $PATH\n    - be set via $GIT_PYTHON_GIT_EXECUTABLE\n    - explicitly set via git.refresh(<full-path-to-git-executable>)\n\nAll git commands will error until this is rectified.\n\nThis initial message can be silenced or aggravated in the future by setting the\n$GIT_PYTHON_REFRESH environment variable. Use one of the following values:\n    - quiet|q|silence|s|silent|none|n|0: for no message or exception\n    - warn|w|warning|log|l|1: for a warning message (logging level CRITICAL, displayed by default)\n    - error|e|exception|raise|r|2: for a raised exception\n\nExample:\n    export GIT_PYTHON_REFRESH=quiet"
+      "detail": ""
      }
     }
    ],
@@ -887,7 +887,7 @@
   },
   {
    "sample": "matplotlib",
-   "verdict": "blocked",
+   "verdict": "passed",
    "modules": [
     {
      "module": "matplotlib",
@@ -902,17 +902,17 @@
     },
     {
      "module": "pylab",
-     "outcome": "blocked",
+     "outcome": "passed",
      "findings": [
       {
        "kind": "process",
        "target": "fc-list",
        "culprit": "matplotlib.font_manager",
-       "action": "block",
+       "action": "refuse",
        "after_import": false
       }
      ],
-     "detail": ", in exec_module\n    raise ImportError(f\"\u26d4 {self.fullname} blocked!\\n   {msg}\\n   {hint}\")\nImportError: \u26d4 pylab blocked!\n   process execution (fc-list) (in matplotlib.font_manager)\n   To allow matplotlib (only if you trust it), either:\n     - set CHAIN_GUARD_ALLOW=matplotlib before starting Python, or\n     - add \"allowed_packages\": [\"matplotlib\"] to the JSON file that\n       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n       trusted for this).\n   An allowed package is not monitored; its own dependencies still are.\n   Restarting without changing this blocks it again.",
+     "detail": "",
      "monitor": {
       "outcome": "passed",
       "findings": [
@@ -2468,11 +2468,11 @@
   },
   {
    "sample": "gitpython",
-   "verdict": "blocked",
+   "verdict": "passed",
    "modules": [
     {
      "module": "use_gitpython",
-     "outcome": "blocked",
+     "outcome": "passed",
      "findings": [
       {
        "kind": "env.dump",
@@ -2482,16 +2482,16 @@
        "after_import": false
       },
       {
-       "kind": "process",
-       "target": "git",
+       "kind": "process.version",
+       "target": "git version",
        "culprit": "git.cmd",
-       "action": "block",
+       "action": "record",
        "after_import": false
       }
      ],
-     "detail": " {msg}\\n   {hint}\")\nImportError: \u26d4 use_gitpython blocked!\n   dump of env incl. AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, OPENAI_API_KEY (in git.cmd) + process execution (git) (in git.cmd)\n   To allow git (only if you trust it), either:\n     - set CHAIN_GUARD_ALLOW=git before starting Python, or\n     - add \"allowed_packages\": [\"git\"] to the JSON file that\n       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n       trusted for this).\n   An allowed package is not monitored; its own dependencies still are.\n   Restarting without changing this blocks it again.",
+     "detail": "",
      "monitor": {
-      "outcome": "error",
+      "outcome": "passed",
       "findings": [
        {
         "kind": "env.dump",
@@ -2508,7 +2508,7 @@
         "after_import": false
        }
       ],
-      "detail": " $PATH\n    - be set via $GIT_PYTHON_GIT_EXECUTABLE\n    - explicitly set via git.refresh(<full-path-to-git-executable>)\n\nAll git commands will error until this is rectified.\n\nThis initial message can be silenced or aggravated in the future by setting the\n$GIT_PYTHON_REFRESH environment variable. Use one of the following values:\n    - quiet|q|silence|s|silent|none|n|0: for no message or exception\n    - warn|w|warning|log|l|1: for a warning message (logging level CRITICAL, displayed by default)\n    - error|e|exception|raise|r|2: for a raised exception\n\nExample:\n    export GIT_PYTHON_REFRESH=quiet"
+      "detail": ""
      }
     }
    ],
@@ -2704,21 +2704,21 @@
   },
   {
    "sample": "matplotlib",
-   "verdict": "blocked",
+   "verdict": "passed",
    "modules": [
     {
      "module": "use_matplotlib",
-     "outcome": "blocked",
+     "outcome": "passed",
      "findings": [
       {
        "kind": "process",
        "target": "fc-list",
        "culprit": "matplotlib.font_manager",
-       "action": "block",
+       "action": "refuse",
        "after_import": false
       }
      ],
-     "detail": "_module\n    raise ImportError(f\"\u26d4 {self.fullname} blocked!\\n   {msg}\\n   {hint}\")\nImportError: \u26d4 use_matplotlib blocked!\n   process execution (fc-list) (in matplotlib.font_manager)\n   To allow matplotlib (only if you trust it), either:\n     - set CHAIN_GUARD_ALLOW=matplotlib before starting Python, or\n     - add \"allowed_packages\": [\"matplotlib\"] to the JSON file that\n       GUARD_CONFIG_PATH points to (a .guardrc in the working directory is not\n       trusted for this).\n   An allowed package is not monitored; its own dependencies still are.\n   Restarting without changing this blocks it again.",
+     "detail": "",
      "monitor": {
       "outcome": "passed",
       "findings": [
