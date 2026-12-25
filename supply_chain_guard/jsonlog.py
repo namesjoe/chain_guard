@@ -2,7 +2,7 @@
 
 Record types (every record has v, time, pid):
   start    mode, python
-  finding  import, culprit, kind (see policy.py), target, action (block | hide | ignore | record),
+  finding  import, culprit, kind (see policy.py), target, action (block | refuse | hide | ignore | record),
            after_import (true: by a thread the package left running)
   import   import, result (clean | recorded | blocked), findings, error
 Values of variables and contents of files are never logged; targets (paths,

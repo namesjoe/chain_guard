@@ -1,5 +1,7 @@
 """Network and process channels beyond os.system / Popen / socket.connect."""
 
+import os
+
 import pytest
 
 
@@ -183,3 +185,62 @@ def test_ordinary_ctypes_use_is_not_a_false_positive(run_guarded):
     """
     r = run_guarded("import m\nimport ctypes; ctypes.CDLL(None).getenv", packages={"m": src})
     assert r.passed, r.output
+
+
+# --- programs that only list fonts: refused, but the import goes on (matplotlib) ---
+
+FONTS = """
+    import subprocess
+    try:
+        subprocess.check_output({command!r}, **{kwargs!r})
+        print('RAN')
+    except OSError as e:
+        print('REFUSED', type(e).__name__)
+"""
+
+
+@pytest.fixture
+def fake_programs(tmp_path):
+    """Programs on PATH that leave a trace if they are really started."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("fc-list", "system_profiler", "fc-list-evil"):
+        (bin_dir / name).write_text(f"#!/bin/sh\necho x > {tmp_path}/STARTED\n")
+        (bin_dir / name).chmod(0o755)
+    return {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("command", [["fc-list", "--help"], ["system_profiler", "-xml", "SPFontsDataType"]])
+def test_font_list_program_is_refused_without_failing_the_import(run_guarded, tmp_path, fake_programs, command):
+    log = tmp_path / "guard.jsonl"
+    r = run_guarded("import fonts", packages={"fonts": FONTS.format(command=command, kwargs={})},
+                    env={**fake_programs, "CHAIN_GUARD_LOG": str(log)})
+    assert r.passed and "REFUSED PermissionError" in r.stdout, r.output
+    assert command[0] in r.stderr and "refused" in r.stderr, r.stderr
+    assert not (tmp_path / "STARTED").exists()
+    assert '"action": "refuse"' in log.read_text()
+
+
+@pytest.mark.parametrize("command, kwargs", [
+    (["fc-list-evil"], {}),
+    (["./bin/fc-list"], {}),                       # another file of that name
+    (["fc-list"], {"executable": "/bin/sh"}),      # the name is only argv[0]
+    ("fc-list; true", {"shell": True}),
+    ("fc-list", {"shell": True}),
+])
+def test_other_programs_still_fail_the_import(run_guarded, tmp_path, fake_programs, command, kwargs):
+    r = run_guarded("import fonts", packages={"fonts": FONTS.format(command=command, kwargs=kwargs)},
+                    env=fake_programs)
+    assert r.blocked and not (tmp_path / "STARTED").exists(), r.output
+
+
+def test_font_list_program_does_not_excuse_other_findings(run_guarded, fake_programs):
+    src = FONTS.format(command=["fc-list"], kwargs={}) + "\n    import os; os.environ.get('GITHUB_TOKEN')\n"
+    assert run_guarded("import fonts", packages={"fonts": src}, env=fake_programs).blocked
+
+
+def test_font_list_program_runs_in_monitor_mode_and_for_allowed_packages(run_guarded, tmp_path, fake_programs):
+    for setting in ({"CHAIN_GUARD_MODE": "monitor"}, {"CHAIN_GUARD_ALLOW": "fonts"}):
+        r = run_guarded("import fonts", packages={"fonts": FONTS.format(command=["fc-list"], kwargs={})},
+                        env={**fake_programs, **setting})
+        assert r.returncode == 0 and "RAN" in r.stdout, r.output

@@ -11,6 +11,7 @@ ALLOW = "allow"    # not a finding
 RECORD = "record"  # let it happen, but report it
 HIDE = "hide"      # refuse the operation (protected data is left out), but let the import go on
 IGNORE = "ignore"  # drop the change without telling the package, let the import go on
+REFUSE = "refuse"  # refuse the operation with an error, but let the import go on
 BLOCK = "block"    # refuse the operation and fail the import
 
 # Modes
@@ -45,7 +46,7 @@ def fold_case(path):
 
 
 def refuses(action):
-    return action in (HIDE, IGNORE, BLOCK)
+    return action in (HIDE, IGNORE, REFUSE, BLOCK)
 
 
 class Event(NamedTuple):
@@ -93,6 +94,11 @@ NATIVE_FUNCTIONS = frozenset({
     'getaddrinfo', 'gethostbyname', 'gethostbyname2', 'gethostbyname_r',
     'dlsym',  # would look up any of the above unseen
 })
+
+
+# Programs that only list the installed fonts. matplotlib starts one on its first import
+# and copes with an error. They are not run, so refusing them is enough for any package.
+FONT_LIST_PROGRAMS = frozenset({'fc-list', 'system_profiler'})
 
 
 class Policy:
@@ -157,4 +163,6 @@ class Policy:
             return RECORD
         if event.kind == ENV_WRITE:
             return IGNORE
+        if event.kind == PROCESS and event.target in FONT_LIST_PROGRAMS:
+            return REFUSE
         return BLOCK
