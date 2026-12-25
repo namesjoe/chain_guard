@@ -5,9 +5,10 @@ import ipaddress
 import sysconfig
 import threading
 from collections.abc import Mapping, MutableMapping
-from importlib.machinery import ExtensionFileLoader
+from importlib.machinery import ExtensionFileLoader, SourceFileLoader
 from pathlib import Path
-from typing import NamedTuple
+from types import CodeType, MappingProxyType
+from typing import NamedTuple, Optional
 from urllib.parse import unquote
 
 from . import policy as rules
@@ -546,10 +547,9 @@ class _Window(_Sealed):
 		not excused)."""
 		frame = sys._getframe(1)
 		while frame is not None:
-			name = frame.f_globals.get("__name__")
-			if name in self.loaded:
+			if frame.f_globals.get("__name__") in self.loaded:
 				return False
-			if self.hook.policy.is_allowed_package(name):
+			if self.hook.is_allowed_code(frame):
 				return True
 			frame = frame.f_back
 		return False
@@ -573,6 +573,58 @@ class _Window(_Sealed):
 class _ThreadMark(NamedTuple):
 	window: _Window  # the import that started the thread
 	culprit: str     # the module that started it
+
+
+class _AllowedModule:
+	"""A loaded module of an allowed package. Holds on to its namespace and code, so that
+	their ids are not given to other objects."""
+	__slots__ = ("namespace", "code", "code_ids")
+
+	def __init__(self, namespace, code: Optional[CodeType]):
+		self.namespace = namespace
+		self.code = code
+		self.code_ids = None if code is None else frozenset(_code_ids(code))
+
+
+def _code_ids(code):
+	"""The ids of a code object and of all functions, classes and so on inside it."""
+	pending = [code]
+	while pending:
+		code = pending.pop()
+		yield id(code)
+		pending.extend(c for c in code.co_consts if isinstance(c, CodeType))
+
+
+class _AllowedLoader:
+	"""Loads a module of an allowed package without restricting it, and remembers its code
+	(see SafeImportHook.is_allowed_code)."""
+
+	def __init__(self, real_loader, hook):
+		self.real_loader = real_loader
+		self.hook = hook
+
+	def __getattr__(self, name):
+		return getattr(self.real_loader, name)
+
+	def create_module(self, spec):
+		if hasattr(self.real_loader, "create_module"):
+			return self.real_loader.create_module(spec)
+		return None
+
+	def exec_module(self, module):
+		# The module sees its own loader, not this one.
+		module.__loader__ = module.__spec__.loader = loader = self.real_loader
+		how = getattr(type(loader), "exec_module", None)
+		# Do what the standard loaders do (Python 3.9: zipimporter has no exec_module),
+		# to get hold of the code object that is run.
+		code = None
+		if (how is None or how is SourceFileLoader.exec_module) and hasattr(loader, "get_code"):
+			code = loader.get_code(module.__name__)
+		self.hook.remember_allowed(vars(module), code)
+		if code is None:  # a C extension, or a loader with a way of its own
+			loader.exec_module(module)
+		else:
+			exec(code, vars(module))
 
 
 class SafeLoader:
@@ -648,6 +700,12 @@ class SafeImportHook(_Sealed):
 		self._thread = _ThreadState(self)
 		# Never held while code of a package runs: it may wait for another import.
 		self._lock = threading.RLock()
+		# id(globals) -> _AllowedModule. Replaced, never changed. What was loaded before the
+		# guard is known by its namespace only: nobody saw its code.
+		self.allowed_modules = MappingProxyType({
+			id(vars(module)): _AllowedModule(vars(module), None)
+			for name, module in list(sys.modules.items())
+			if policy.is_allowed_package(name) and hasattr(module, "__dict__")})
 		self._environ_slots = {}       # (module, attribute) -> (original, proxy) while guarded
 
 	def refuse_change(self, what):
@@ -702,6 +760,20 @@ class SafeImportHook(_Sealed):
 		if window is None and mark is not None and mark.window.open:
 			return mark.window
 		return window
+
+	def remember_allowed(self, namespace, code):
+		with self._lock:
+			self.allowed_modules = MappingProxyType(
+				{**self.allowed_modules, id(namespace): _AllowedModule(namespace, code)})
+
+	def is_allowed_code(self, frame):
+		"""True if the frame runs code of an allowed package. Its __name__ proves nothing:
+		exec() runs any code under any name, also inside the namespace of a real module.
+		So both the namespace and the code must be the ones the import system loaded."""
+		if not self.policy.is_allowed_package(frame.f_globals.get("__name__")):
+			return False
+		module = self.allowed_modules.get(id(frame.f_globals))
+		return module is not None and (module.code_ids is None or id(frame.f_code) in module.code_ids)
 
 	def late_mark(self):
 		"""The mark of a package thread that outlived its import, or None. During the
@@ -772,7 +844,7 @@ class SafeImportHook(_Sealed):
 		while frame is not None:
 			name = frame.f_globals.get("__name__")
 			if isinstance(name, str) and name.partition(".")[0] != __name__:
-				if self.policy.is_allowed_package(name):
+				if self.is_allowed_code(frame):
 					return name, True
 				if name.partition(".")[0] in packages:
 					return name, False
@@ -959,10 +1031,9 @@ class SafeImportHook(_Sealed):
 			return None
 		if fullname.partition('.')[0] == __name__:  # the guard itself
 			return None
-		if self.policy.is_allowed_package(fullname):
-			return None
+		allowed = self.policy.is_allowed_package(fullname)
 		for name, (reason, hint) in self.quarantined.items():
-			if fullname == name or fullname.startswith(name + "."):
+			if not allowed and (fullname == name or fullname.startswith(name + ".")):
 				raise ImportError(f"⛔ {fullname} blocked earlier: {reason}\n   {hint}")
 
 		spec = None
@@ -977,6 +1048,10 @@ class SafeImportHook(_Sealed):
 
 		if spec is None or spec.origin is None or getattr(spec, 'loader', None) is None:
 			return None
+
+		if allowed:
+			spec.loader = _AllowedLoader(spec.loader, self)
+			return spec
 
 		origin = spec.origin
 		is_stdlib = _is_stdlib_origin(origin)

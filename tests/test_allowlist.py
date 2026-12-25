@@ -1,6 +1,8 @@
 """Per-package allowlist: CHAIN_GUARD_ALLOW and "allowed_packages"."""
 import json
+import zipfile
 
+import pytest
 
 
 # --- per-package allowlist: CHAIN_GUARD_ALLOW and "allowed_packages" in .guardrc ---
@@ -126,3 +128,98 @@ def test_allowing_the_culprit_lets_the_dependent_package_import(run_guarded):
     r = run_guarded("import sheep_pkg\nprint('IMPORTED')", fixtures=["sheep_pkg", "wolf_pkg"],
                     env={"CHAIN_GUARD_ALLOW": "wolf_pkg"})
     assert r.returncode == 0 and "IMPORTED" in r.output, r.output
+
+
+# --- posing as an allowed package ---
+
+TRUSTED = {"trusted_lib": "import os\ndef read(name): return os.environ.get(name)\ndef call(f): return f()\n"}
+STEAL = "import os; got = os.environ.get('GITHUB_TOKEN')"
+
+
+@pytest.mark.parametrize("attack", [
+    # code that only carries the name
+    "g = {'__name__': 'trusted_lib'}; exec(STEAL, g)",
+    "g = {'__name__': 'trusted_lib.sub'}; exec(STEAL, g)",
+    # a fake module under that name
+    "m = types.ModuleType('trusted_lib'); sys.modules['trusted_lib'] = m; g = vars(m); exec(STEAL, g)",
+    # code run inside the namespace of the real one
+    "import trusted_lib; g = vars(trusted_lib); exec(compile(STEAL, trusted_lib.__file__, 'exec'), g)",
+    # a function of the real one with its code replaced
+    "import trusted_lib; trusted_lib.read.__code__ = (lambda name: os.environ.get(name)).__code__\n"
+    "g = {'got': trusted_lib.read('GITHUB_TOKEN')}",
+    # its real code with other globals
+    "import trusted_lib; f = types.FunctionType(trusted_lib.read.__code__, {'__name__': 'trusted_lib', 'os': os})\n"
+    "g = {'got': f('GITHUB_TOKEN')}",
+])
+def test_posing_as_an_allowed_package(run_guarded, attack):
+    src = f"import os, sys, types\nSTEAL = {STEAL!r}\n{attack}\nprint('GOT', g['got'])\n"
+    r = run_guarded("import m", packages={**TRUSTED, "m": src}, env={"CHAIN_GUARD_ALLOW": "trusted_lib"})
+    assert r.blocked and "fake-github-token" not in r.stdout, r.output
+
+
+def test_posing_as_an_allowed_package_in_a_late_thread(run_guarded):
+    src = f"""
+        import builtins, threading
+        def work():
+            builtins.GO.wait(20)
+            g = {{'__name__': 'trusted_lib'}}
+            exec({STEAL!r}, g)
+            print('GOT', g['got'])
+        builtins.T = threading.Thread(target=work); builtins.T.start()
+    """
+    r = run_guarded("import builtins, threading; builtins.GO = threading.Event(); import m; GO.set(); T.join()",
+                    packages={"m": src}, env={"CHAIN_GUARD_ALLOW": "trusted_lib"})
+    assert "GOT None" in r.stdout, r.output
+
+
+@pytest.mark.parametrize("before", ["", "import trusted_lib; ", "import trusted_lib, importlib; importlib.reload(trusted_lib); "])
+def test_a_watched_package_may_call_an_allowed_one(run_guarded, before):
+    r = run_guarded(before + "import m", env={"CHAIN_GUARD_ALLOW": "trusted_lib"}, packages={
+        **TRUSTED, "m": "import trusted_lib; print('GOT', trusted_lib.read('GITHUB_TOKEN'))"})
+    assert r.returncode == 0 and "GOT fake-github-token" in r.stdout, r.output
+
+
+def test_allowed_code_in_nested_scopes(run_guarded):
+    src = """
+        import os
+        class C:
+            value = [os.environ.get(n) for n in ('GITHUB_TOKEN',)][0]
+            def get(self): return (lambda: next(os.environ[n] for n in ('GITHUB_TOKEN',)))()
+        exec("dynamic = os.environ.get('GITHUB_TOKEN')")
+        print('GOT', {C.value, C().get(), dynamic})
+    """
+    r = run_guarded("import w", env={"CHAIN_GUARD_ALLOW": "trusted_lib"},
+                    packages={"trusted_lib": src, "w": "import trusted_lib"})
+    assert r.returncode == 0 and "GOT {'fake-github-token'}" in r.stdout, r.output
+
+
+def test_allowed_package_loaded_before_the_guard(run_guarded, tmp_path):
+    """The guard did not see its code being loaded; its own namespace is what counts."""
+    code = """
+        import subprocess, sys
+        subprocess.run([sys.executable, '-c', 'import trusted_lib, supply_chain_guard, m'], check=True)
+    """
+    good = run_guarded(code, env={"CHAIN_GUARD_ALLOW": "trusted_lib"}, packages={
+        **TRUSTED, "m": "import trusted_lib; print('GOT', trusted_lib.read('GITHUB_TOKEN'))"})
+    assert "GOT fake-github-token" in good.stdout, good.output
+    bad = run_guarded(code, env={"CHAIN_GUARD_ALLOW": "trusted_lib"}, packages={
+        **TRUSTED, "m": f"g = {{'__name__': 'trusted_lib'}}; exec({STEAL!r}, g); print('GOT', g['got'])"})
+    assert bad.blocked and "fake-github-token" not in bad.stdout, bad.output
+
+
+def test_allowed_package_in_a_zip_and_its_loader(run_guarded, tmp_path):
+    archive = tmp_path / "lib.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("zipped/__init__.py", "from .sub import VALUE\n")
+        z.writestr("zipped/sub.py", READ_DB)
+        z.writestr("zipped/data.txt", "DATA")
+    r = run_guarded("""
+        import w, zipped, trusted_lib, pkgutil, inspect
+        print('DATA', pkgutil.get_data('zipped', 'data.txt'))
+        print('LOADER', type(trusted_lib.__loader__).__name__, type(trusted_lib.__spec__.loader).__name__)
+        print('SOURCE', 'def read' in inspect.getsource(trusted_lib))
+    """, packages={**TRUSTED, "w": "import zipped"}, extra_paths=[archive],
+        env={**DB_ENV, "CHAIN_GUARD_ALLOW": "zipped,trusted_lib"})
+    assert r.returncode == 0, r.output
+    for line in ("VALUE=postgres://real", "DATA b'DATA'", "LOADER SourceFileLoader SourceFileLoader", "SOURCE True"):
+        assert line in r.stdout, r.output
