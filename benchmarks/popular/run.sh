@@ -14,6 +14,13 @@ VOLUME=chain-guard-popular
 OUT=$(pwd)/benchmarks/results
 mkdir -p "$OUT"
 docker build -q -f benchmarks/Dockerfile -t chain-guard-bench . >/dev/null
+# GitPython cannot be imported without git, with or without the guard.
+docker build -q -t chain-guard-bench-popular - >/dev/null <<'EOF'
+FROM chain-guard-bench
+USER root
+RUN apt-get update -q && apt-get install -qy --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+USER bench
+EOF
 
 docker run --rm -u 0 --entrypoint sh -v "$VOLUME:/data" -v "$(pwd)/benchmarks/popular:/in:ro" chain-guard-bench -c '
 set -e
@@ -35,7 +42,7 @@ bench() {  # SAMPLES LABELS NAME
     --cap-drop ALL --security-opt no-new-privileges \
     --memory 3g --pids-limit 512 \
     -v "$VOLUME:/data:ro" -v "$OUT:/results" \
-    chain-guard-bench --samples "/data/$1" --extra-path /data/site --labels "/data/$2" \
+    chain-guard-bench-popular --samples "/data/$1" --extra-path /data/site --labels "/data/$2" \
     --timeout 60 --jobs 3 --out "/results/popular-$3.json"
 }
 bench samples labels.json top

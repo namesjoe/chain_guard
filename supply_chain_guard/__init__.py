@@ -421,6 +421,38 @@ class _GuardedEnviron(MutableMapping):
 		return repr(dict(self))
 
 
+class _GitVersion(NamedTuple):  # cannot be changed by a package
+	"""GitPython runs `git version` on import and fails without it. The command is harmless,
+	but a package could choose what "git" is (PATH) or load code into it (LD_PRELOAD). So a
+	package that asks for it gets the git found when the guard started, in an environment
+	from that time, whatever it passed to subprocess."""
+	program: bytes
+	environ: tuple  # of b"NAME=value"
+
+	@classmethod
+	def find(cls):
+		environ = {name: os.environ[name] for name in ("PATH", "HOME", "DEVELOPER_DIR") if name in os.environ}
+		program = "/nonexistent/git"  # gives the usual FileNotFoundError
+		for directory in environ.get("PATH", os.defpath).split(os.pathsep):
+			candidate = os.path.join(directory, "git")
+			if os.path.isabs(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+				program = candidate
+				break
+		environ.update(LC_ALL="C", LANGUAGE="C")
+		return cls(os.fsencode(program), tuple(os.fsencode(f"{n}={v}") for n, v in environ.items()))
+
+	def asked_for(self, event, args):
+		return (event == "subprocess.Popen" and args[0] == "git" and type(args[1]) is list
+				and args[1] == ["git", "version"])
+
+	def replace(self, args):
+		"""The arguments for fork_exec: the program, the directory and the environment are
+		replaced; the pipes stay. None if Python code is to run in the child (preexec_fn)."""
+		if any(callable(a) for a in args[6:]):
+			return None
+		return (("git", "version"), (self.program,), *args[2:4], "/", list(self.environ), *args[6:])
+
+
 def _watch_fork_exec(hook):
 	"""_posixsubprocess.fork_exec starts a program and raises no audit event; that is
 	how multiprocessing launches its children. Wrapped once, for good: a module that
@@ -441,6 +473,12 @@ def _watch_fork_exec(hook):
 			program = os.fsdecode(program) if isinstance(program, bytes) else program
 			hook._check(rules.PROCESS, program, f"process execution ({program})",
 						f"ChainGuard: OS command execution blocked: {program}")
+		elif called_by_popen and hook.takes_git_version():
+			args = hook.git_version.replace(args)
+			if args is None:
+				hook._check(rules.PROCESS, "git", "process execution (git with preexec_fn)",
+							"ChainGuard: OS command execution blocked: git")
+				raise PermissionError("ChainGuard: OS command execution blocked: git")
 		return real(*args)
 
 	_posixsubprocess.fork_exec = fork_exec
@@ -504,6 +542,7 @@ class _ThreadState(_Sealed, threading.local):
 	# __setattr__ raises an audit event, whose hook reads these before they could be set.
 	window = None  # the import this thread is executing
 	mark = None    # _ThreadMark, if a package started this thread
+	git_version = False  # subprocess is about to start `git version`, see _GitVersion
 
 	def __init__(self, hook):
 		self.hook = hook
@@ -706,6 +745,7 @@ class SafeImportHook(_Sealed):
 			id(vars(module)): _AllowedModule(vars(module), None)
 			for name, module in list(sys.modules.items())
 			if policy.is_allowed_package(name) and hasattr(module, "__dict__")})
+		self.git_version = _GitVersion.find()
 		self._environ_slots = {}       # (module, attribute) -> (original, proxy) while guarded
 
 	def refuse_change(self, what):
@@ -922,6 +962,23 @@ class SafeImportHook(_Sealed):
 			self.quarantined = {**self.quarantined, **dict.fromkeys(names, reason)}
 		_purge_modules(names, window.native, reason[0])
 
+	def takes_git_version(self):
+		"""True, once, if the program subprocess is starting now is an approved `git version`."""
+		approved = self._thread.git_version and self.watching()
+		self._thread.git_version = False
+		return approved
+
+	def _approve_git_version(self):
+		"""Let `git version` through. An allowed package and monitor mode are not restricted:
+		they get the program they asked for."""
+		window = self.current_window()
+		event = self._event(rules.PROCESS_VERSION, "git version", window)
+		if event.trusted or self.policy.mode != rules.ENFORCE:
+			return False
+		self.report(rules.PROCESS_VERSION, "git version", "process execution (git version)")
+		self._thread.git_version = True
+		return True
+
 	def _check(self, kind, target, finding, message):
 		"""Report an operation and refuse it if the policy says so."""
 		if self.report(kind, target, finding):
@@ -938,6 +995,9 @@ class SafeImportHook(_Sealed):
 			return
 
 		if event in _PROCESS_EVENTS:
+			self._thread.git_version = False
+			if self.git_version.asked_for(event, args) and self._approve_git_version():
+				return
 			command = _process_target(event, args)
 			self._check(rules.PROCESS, command, f"process execution ({command})",
 						f"ChainGuard: OS command execution blocked: {command}")

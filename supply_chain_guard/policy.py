@@ -30,6 +30,7 @@ FILE_LIST = "file.list"        # listing a protected directory
 FILE_CHANGE = "file.change"    # moving, linking, truncating or deleting a protected path
 GUARD_MODIFY = "guard.modify"  # changing the guard's own files or variables
 PROCESS = "process"
+PROCESS_VERSION = "process.version"  # `git version`, run by the guard on its own terms
 NATIVE = "native"              # looking up a C function that bypasses the guard
 NET_CONNECT = "net.connect"
 NET_SEND = "net.send"
@@ -163,6 +164,9 @@ class Policy:
             return RECORD
         if event.kind == ENV_WRITE:
             return IGNORE
+        # The guard chooses the program and its environment (_GitVersion in __init__.py).
+        if event.kind == PROCESS_VERSION:
+            return RECORD
         if event.kind == PROCESS and event.target in FONT_LIST_PROGRAMS:
             return REFUSE
         return BLOCK
