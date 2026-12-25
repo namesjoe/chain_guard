@@ -1,5 +1,4 @@
 *.egg-info/
-CLAUDE.md
 __pycache__/
 *.pyc
 build/
