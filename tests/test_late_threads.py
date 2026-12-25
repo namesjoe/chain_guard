@@ -113,7 +113,8 @@ def test_allowed_package_threads_are_free(run_guarded):
 
 def test_application_is_not_restricted_meanwhile(run_guarded):
     """While a package thread is alive: the main thread, the application's own threads
-    and its tasks on a pool the package created work as usual."""
+    and its tasks on a pool of the package work as usual. The pool starts its thread when
+    the application submits a task, so that thread is not the package's."""
     code = """
         import builtins, os, subprocess, sys, threading
         builtins.GO = threading.Event()
@@ -128,7 +129,7 @@ def test_application_is_not_restricted_meanwhile(run_guarded):
         os.environ['NEW'] = '1'; assert os.getenv('NEW') == '1'
         builtins.GO.set(); m.POOL.shutdown()
     """
-    start = ("import concurrent.futures as c; POOL = c.ThreadPoolExecutor(1); POOL.submit(int); "
+    start = ("import concurrent.futures as c; POOL = c.ThreadPoolExecutor(1); "
              "threading.Thread(target=work).start()")
     r = run_guarded(code, packages=_late("pass", start))
     assert r.returncode == 0, r.output
@@ -202,3 +203,35 @@ def test_application_thread_started_by_an_application_thread_during_an_import(ru
     """
     r = run_guarded(code, packages={"m": "import builtins; builtins.IN.set(); builtins.OUT.wait(20)"})
     assert r.passed and "CHILD fake-github-token" in r.stdout, r.output
+
+
+@pytest.mark.parametrize("target", [
+    "threading.Thread(target=exec, args=(STEAL, vars(sys.modules['__main__'])))",
+    "threading.Thread(target=types.FunctionType(compile(STEAL, 'app.py', 'exec'), vars(sys.modules['app'])))",
+    "threading.Thread(target=sys.modules['app'].read)",
+])
+def test_late_thread_posing_as_the_application(run_guarded, tmp_path, target):
+    """Only code of the application is on the stack, but the thread is the package's."""
+    (tmp_path / "app.py").write_text(
+        "import os\ndef read():\n    GO.wait(20)\n    print('GOT', os.environ.get('GITHUB_TOKEN'))\n")
+    src = f"""
+        import builtins, sys, threading, types
+        STEAL = "import os; GO.wait(20); print('GOT', os.environ.get('GITHUB_TOKEN'))"
+        builtins.T = {target}; builtins.T.start()
+    """
+    r = run_guarded("import builtins, threading; builtins.GO = threading.Event(); import app, m; GO.set(); T.join()",
+                    packages={"m": src}, extra_paths=[tmp_path])
+    assert "GOT None" in r.stdout and "a thread of m, after the import" in r.stderr, r.output
+
+
+def test_application_task_on_a_thread_the_package_started(run_guarded):
+    """Nothing tells it from a disguised thread: restricted, unless the package is allowed."""
+    code = """
+        import os, m
+        def task(): return os.environ.get('GITHUB_TOKEN')
+        print('GOT', m.POOL.submit(task).result())
+    """
+    packages = {"m": "import concurrent.futures as c; POOL = c.ThreadPoolExecutor(1); POOL.submit(int).result()"}
+    assert "GOT None" in run_guarded(code, packages=packages).stdout
+    r = run_guarded(code, packages=packages, env={"CHAIN_GUARD_ALLOW": "m"})
+    assert "GOT fake-github-token" in r.stdout, r.output

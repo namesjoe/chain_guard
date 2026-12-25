@@ -835,26 +835,19 @@ class SafeImportHook(_Sealed):
 				self._environ_slots.clear()
 
 	def _late_culprit(self, mark):
-		"""(module, trusted) for what a marked thread is doing. It is trusted if an
-		allowed package does it, or if no module of the package is on the stack but the
-		application's code is: its task runs on a pool the package created."""
+		"""(module, trusted) for what a marked thread is doing. Only an allowed package is
+		trusted. Code of the application on the stack proves nothing: the package can run
+		its own code in the application's namespace."""
 		packages = {name.partition(".")[0] for name in mark.window.loaded}
-		foreign = False
 		frame = sys._getframe(1)
 		while frame is not None:
 			name = frame.f_globals.get("__name__")
-			if isinstance(name, str) and name.partition(".")[0] != __name__:
-				if self.is_allowed_code(frame):
-					return name, True
-				if name.partition(".")[0] in packages:
-					return name, False
-				filename = frame.f_code.co_filename
-				# the module must be real: exec() can run code under any __name__
-				if (not filename.startswith("<frozen ") and not _is_stdlib_origin(filename)
-						and getattr(sys.modules.get(name), "__dict__", None) is frame.f_globals):
-					foreign = True
+			if self.is_allowed_code(frame):
+				return name, True
+			if isinstance(name, str) and name.partition(".")[0] in packages:
+				return name, False
 			frame = frame.f_back
-		return mark.culprit, foreign
+		return mark.culprit, False
 
 	def _event(self, kind, target, window):
 		if window is None:
